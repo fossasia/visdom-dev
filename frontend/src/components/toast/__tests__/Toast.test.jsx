@@ -58,10 +58,19 @@ describe('Toast', () => {
       });
     });
 
+    it('matches the progress bar to a custom duration', () => {
+      const { container } = renderToast({ duration: 1500 });
+
+      expect(container.querySelector('.visdom-toast-progress')).toHaveStyle({
+        animationDuration: '1500ms',
+      });
+    });
+
     it('shows only the message for the pill shape', () => {
       const { container } = renderToast({ shape: 'pill' });
 
       expect(screen.getByRole('status')).toHaveClass('visdom-toast-pill');
+      expect(screen.getByRole('status')).toHaveTextContent('Saved');
       expect(container.querySelector('.visdom-toast-icon')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Dismiss notification' })).not.toBeInTheDocument();
       expect(container.querySelector('.visdom-toast-progress')).not.toBeInTheDocument();
@@ -142,14 +151,15 @@ describe('Toast', () => {
 
   describe('manual dismiss', () => {
     it('leaves and calls onDismiss once when the dismiss button is clicked', () => {
-      const { container, onDismiss } = renderToast({ duration: 0 });
+      const { container, onDismiss } = renderToast({ duration: 1000 });
+      expect(container.querySelector('.visdom-toast-progress')).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
       expect(screen.getByRole('status')).toHaveClass('visdom-toast-leaving');
+      expect(container.querySelector('.visdom-toast-progress')).not.toBeInTheDocument();
 
       act(() => vi.advanceTimersByTime(EXIT_ANIMATION_MS));
       expect(onDismiss).toHaveBeenCalledTimes(1);
-      expect(container.querySelector('.visdom-toast-progress')).not.toBeInTheDocument();
     });
 
     it('does not call onDismiss twice when the timer fires after a manual dismiss', () => {

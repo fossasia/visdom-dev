@@ -12,7 +12,7 @@ vi.mock('../toastBus', () => ({
   dismissToast: mocks.dismissToast,
 }));
 
-import useToast from '../useToast';
+import { useToast } from '../useToast';
 
 describe('useToast', () => {
   beforeEach(() => {
@@ -36,10 +36,11 @@ describe('useToast', () => {
     }
   );
 
-  it('show() passes its arguments straight to showToast', () => {
-    useToast().show('Hello', 'warning', { shape: 'pill' });
+  it('show() passes its arguments straight to showToast and returns the id', () => {
+    const id = useToast().show('Hello', 'warning', { shape: 'pill' });
 
     expect(mocks.showToast).toHaveBeenCalledWith('Hello', 'warning', { shape: 'pill' });
+    expect(id).toBe('toast-id');
   });
 
   it('dismiss() dismisses the toast with that id', () => {
