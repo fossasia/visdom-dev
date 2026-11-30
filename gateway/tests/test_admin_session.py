@@ -189,10 +189,11 @@ def test_staff_passwords_need_twelve_characters(site):
 def test_bootstrap_refuses_a_second_link_to_one_account(site):
     _, db = site
     member = create_staff(db, "staff@example.org", "support")
-    db.add(AdminUser(email="other@example.org", role="viewer"))
+    db.get(User, member.user_id).email = "renamed@example.org"
+    db.add(AdminUser(email="renamed@example.org", role="viewer"))
     db.commit()
     with pytest.raises(SystemExit, match="already linked"):
-        bootstrap.main(["other@example.org", str(member.user_id)])
+        bootstrap.main(["renamed@example.org", str(member.user_id)])
 
 
 def test_a_staff_link_to_a_changed_account_is_undone(site, monkeypatch):

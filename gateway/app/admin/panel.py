@@ -825,6 +825,7 @@ class AdminUserAdmin(RoleScopedView, model=AdminUser):
         AdminUser.created_at: _to_the_minute("created_at"),
         AdminUser.last_login_at: _to_the_minute("last_login_at", "never"),
     }
+    column_details_exclude_list = [AdminUser.password_hash]
     form_include_pk = True
     form_columns = [AdminUser.email, AdminUser.role, AdminUser.user_id, AdminUser.is_active]
     form_create_rules = ["email", "role", "user_id"]
