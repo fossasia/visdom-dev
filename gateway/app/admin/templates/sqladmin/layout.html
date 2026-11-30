@@ -740,7 +740,7 @@
     </span>
     {% endif %}
     {% if admin.authentication_backend %}
-    <a href="/" class="ap-chip">Dashboard</a>
+    <a href="/" class="ap-chip">Switch to user mode</a>
     <form action="/api/v1/auth/logout?return_to_login=true" method="post">
       <button type="submit" class="ap-chip"><i class="fa fa-sign-out"></i>{{ _("Logout") }}</button>
     </form>
@@ -1029,6 +1029,61 @@
     } else {
       showFlashes();
     }
+  })();
+</script>
+<script>
+  (() => {
+    const RENEW_EVERY = 10 * 60 * 1000;
+    const send = window.fetch.bind(window);
+    let renewedAt = 0;
+    let pending = null;
+
+    const renew = () => {
+      pending = pending || send("/api/v1/auth/refresh", { method: "POST", credentials: "same-origin" })
+        .then((answer) => {
+          if (answer.ok) renewedAt = Date.now();
+          return answer.ok;
+        })
+        .catch(() => false)
+        .finally(() => {
+          pending = null;
+        });
+      return pending;
+    };
+    const fresh = () => (Date.now() - renewedAt < RENEW_EVERY ? Promise.resolve(true) : renew());
+    const isAuthCall = (address) => new URL(address, window.location.href).pathname.startsWith("/api/v1/auth/");
+    const ended = () => window.apToast(
+      "Your session has ended. Sign in again in another tab, then save again. Nothing on this page was lost.",
+      "error",
+    );
+
+    renew();
+    setInterval(renew, RENEW_EVERY);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) fresh();
+    });
+
+    document.addEventListener("submit", async (event) => {
+      const form = event.target;
+      if (form.dataset.renewed || isAuthCall(form.action)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!(await fresh())) {
+        ended();
+        return;
+      }
+      form.dataset.renewed = "yes";
+      if (event.submitter) form.requestSubmit(event.submitter);
+      else form.requestSubmit();
+      delete form.dataset.renewed;
+    }, true);
+
+    window.fetch = async (input, init = {}) => {
+      const method = (init.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+      const address = input instanceof Request ? input.url : String(input);
+      if (method !== "GET" && !isAuthCall(address) && !(await fresh())) ended();
+      return send(input, init);
+    };
   })();
 </script>
 {% endblock %}

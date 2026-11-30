@@ -13,7 +13,7 @@ import os
 import time
 import uuid
 from typing import get_args
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import wtforms
 from sqladmin import Admin, BaseView, ModelView, expose
@@ -27,7 +27,7 @@ from starlette.responses import RedirectResponse, Response
 from app import billing, bypass
 from app.admin import activity, janitor, permissions, roles, wording
 from app.admin.audit import StaffAuditBackend, remember
-from app.admin.identity import active_staff, confirmed_user
+from app.admin.identity import active_staff, confirmed_user, lock_user
 from app.config import settings
 from app.database import SessionLocal, engine
 from app.dependencies import user_for_access_token
@@ -42,7 +42,6 @@ from app.models import (
     User,
     Workspace,
     WorkspaceInvite,
-    utcnow,
 )
 from app.schemas.workspace import RoleLiteral
 from app.security import get_password_hash
@@ -64,6 +63,19 @@ class StaffPanel(Admin):
         return await self.templates.TemplateResponse(request, "sqladmin/sign_out.html")
 
 
+def _return_path(request: Request):
+    if request.method == "GET":
+        target = request.url.path
+        if request.url.query:
+            target += "?" + request.url.query
+        return target
+    page = urlsplit(request.headers.get("referer") or "")
+    base = request.url_for("admin:index").path
+    if page.netloc == request.url.netloc and page.path.startswith(base):
+        return page.path + ("?" + page.query if page.query else "")
+    return base
+
+
 class StaffAuth(AuthenticationBackend):
     def __init__(self, secret_key, path="/admin"):
         super().__init__(secret_key=secret_key, https_only=settings.COOKIE_SECURE, path=path)
@@ -73,11 +85,7 @@ class StaffAuth(AuthenticationBackend):
             user = user_for_access_token(db, request.cookies.get("session_token"))
             if user is None:
                 request.session.clear()
-                target = request.url_for("admin:index").path
-                if request.method == "GET":
-                    target = request.url.path
-                    if request.url.query:
-                        target += "?" + request.url.query
+                target = _return_path(request)
                 return RedirectResponse("/login?" + urlencode({"next": target}), status_code=303)
 
             admin = active_staff(db, user.id)
@@ -87,8 +95,6 @@ class StaffAuth(AuthenticationBackend):
 
             if request.session.get(SESSION_KEY) != str(admin.id):
                 request.session.clear()
-                admin.last_login_at = utcnow()
-                db.commit()
             request.session.update({
                 SESSION_KEY: str(admin.id),
                 ROLE_KEY: admin.role,
@@ -282,6 +288,7 @@ class UserAdmin(ChangeableView, model=User):
             data.pop("password_hash", None)
         await super().on_model_change(data, model, is_created, request)
         if data.get("is_active") is False and model.is_active:
+            lock_user(object_session(model), model.id)
             if active_staff(object_session(model), model.id):
                 raise HTTPException(status_code=400, detail="Stop this person's staff access first.")
         if chosen:
@@ -880,6 +887,21 @@ class AdminUserAdmin(RoleScopedView, model=AdminUser):
                 status_code=400,
                 detail="A staff account already exists for that email.",
             )
+
+    async def after_model_change(
+        self, data: dict, model, is_created: bool, request: Request
+    ) -> None:
+        if not is_created:
+            return
+        with SessionLocal() as db:
+            if confirmed_user(db, model.user_id, model.email, lock=True) is not None:
+                return
+            db.query(AdminUser).filter_by(id=model.id).delete()
+            db.commit()
+        raise HTTPException(
+            status_code=409,
+            detail="That dashboard account changed while staff access was being added. Try again.",
+        )
 
     def _check_edit(self, data, model, role):
         """Drop anything but the fields this role may set, then hold the line

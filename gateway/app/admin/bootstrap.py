@@ -21,7 +21,7 @@ def main(argv):
         sys.exit("role must be one of: %s" % ", ".join(roles.ROLES))
 
     with SessionLocal() as db:
-        user = confirmed_user(db, user_id, email)
+        user = confirmed_user(db, user_id, email, lock=True)
         if user is None:
             sys.exit("No active dashboard account matches that ID and email.")
         admin = db.query(AdminUser).filter_by(email=email).with_for_update().one_or_none()
@@ -32,6 +32,9 @@ def main(argv):
             db.add(admin)
         elif admin.user_id not in (None, user.id):
             sys.exit("This staff record already belongs to another dashboard account.")
+        linked = db.query(AdminUser).filter(AdminUser.user_id == user.id, AdminUser.email != email).first()
+        if linked is not None:
+            sys.exit("That dashboard account is already linked to another staff record.")
         if role is not None:
             admin.role = role
             admin.is_active = True

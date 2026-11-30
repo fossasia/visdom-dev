@@ -56,11 +56,40 @@ describe('Login', () => {
   });
 
   it('returns a refreshed staff session to its bookmarked page', async () => {
-    mocks.auth = { user: { id: 1 }, loading: false };
+    mocks.auth = { user: { id: 1, has_staff_access: true }, loading: false };
     mocks.target = '/admin/user/list?page=2';
     renderLogin();
     await waitFor(() => expect(mocks.redirectAfterAuth).toHaveBeenCalledWith(mocks.target, expect.any(Function)));
     expect(mocks.login).not.toHaveBeenCalled();
+  });
+
+  it('lets a signed-in account without staff access sign in as staff', async () => {
+    mocks.auth = { user: { id: 1, email: 'someone@example.com', has_staff_access: false }, loading: false };
+    mocks.target = '/admin/user/list';
+    renderLogin();
+    expect(await screen.findByText(/signed in as someone@example.com, which has no staff access/)).toBeInTheDocument();
+    expect(mocks.redirectAfterAuth).not.toHaveBeenCalled();
+  });
+
+  it('takes staff to the admin dashboard after signing in', async () => {
+    const user = userEvent.setup();
+    mocks.login.mockResolvedValue({ id: 1, email: 'staff@example.com', has_staff_access: true });
+    renderLogin();
+    await user.type(screen.getByPlaceholderText('you@example.com'), 'staff@example.com');
+    await user.type(screen.getByPlaceholderText('••••••••'), 'password123456');
+    await user.click(screen.getByRole('button', { name: 'Sign In' }));
+    await waitFor(() => expect(mocks.redirectAfterAuth).toHaveBeenCalledWith('/admin/', expect.any(Function)));
+  });
+
+  it('keeps the page staff asked for', async () => {
+    const user = userEvent.setup();
+    mocks.target = '/workspaces';
+    mocks.login.mockResolvedValue({ id: 1, email: 'staff@example.com', has_staff_access: true });
+    renderLogin();
+    await user.type(screen.getByPlaceholderText('you@example.com'), 'staff@example.com');
+    await user.type(screen.getByPlaceholderText('••••••••'), 'password123456');
+    await user.click(screen.getByRole('button', { name: 'Sign In' }));
+    await waitFor(() => expect(mocks.redirectAfterAuth).toHaveBeenCalledWith('/workspaces', expect.any(Function)));
   });
 
   it('shows an error when login fails', async () => {

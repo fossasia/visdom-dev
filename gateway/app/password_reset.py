@@ -17,6 +17,7 @@ import datetime
 import hashlib
 import secrets
 
+from app.admin.identity import staff_password_too_short
 from app.models import PasswordReset, User, utcnow
 from app.security import get_password_hash
 
@@ -61,6 +62,12 @@ def spend_all(db, user: User, now: datetime.datetime | None = None) -> None:
     db.query(PasswordReset).filter(
         PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None)
     ).update({PasswordReset.used_at: now or utcnow()}, synchronize_session=False)
+
+
+def too_short_for_staff(db, token: str, password: str) -> bool:
+    reset = db.query(PasswordReset).filter(PasswordReset.token_hash == _digest(token)).first()
+    user = db.get(User, reset.user_id) if reset else None
+    return user is not None and staff_password_too_short(db, user, password)
 
 
 def redeem(db, token: str, password: str, now: datetime.datetime | None = None) -> User | None:

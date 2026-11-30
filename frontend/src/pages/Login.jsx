@@ -26,7 +26,7 @@ const Login = () => {
   const from = resolvePostAuthTarget(location);
 
   useEffect(() => {
-    if (!loading && user && !usedForm.current && isAdminTarget(from)) {
+    if (!loading && user?.has_staff_access && !usedForm.current && isAdminTarget(from)) {
       redirectAfterAuth(from, navigate);
     }
   }, [from, loading, user, navigate]);
@@ -68,7 +68,8 @@ const Login = () => {
         toast.success('Welcome back. Your account is no longer set to be deleted.', { duration: 8000 });
         await offerRenewal();
       }
-      redirectAfterAuth(from, navigate);
+      const staffHome = signedIn?.has_staff_access && from === '/' && !location.state?.from;
+      redirectAfterAuth(staffHome ? '/admin/' : from, navigate);
     } catch (err) {
       const detail = err.response?.data?.detail;
       let errorMsg = 'Login failed. Please check your credentials.';
@@ -100,6 +101,12 @@ const Login = () => {
           </h2>
           <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{isAdminTarget(from) ? 'Sign in to the staff console' : 'Sign in to manage your workspaces'}</div>
         </div>
+
+        {!loading && user && !user.has_staff_access && isAdminTarget(from) && (
+          <div role="status" style={{ color: 'var(--text-muted)', fontSize: '13px', marginBottom: '16px', textAlign: 'center' }}>
+            You are signed in as {user.email}, which has no staff access. Sign in with a staff account to continue.
+          </div>
+        )}
 
         {error && (
           <div style={{

@@ -70,7 +70,6 @@ class User(Base):
     password_hash = Column(String, nullable=False)
     stripe_customer_id = Column(String, nullable=True, index=True)
     tier = Column(String, ForeignKey("plans.id", name="fk_users_tier_plans"), default="free")
-    is_staff = Column(Boolean, default=False)
     is_active = Column(Boolean, default=True, nullable=False, server_default="true")
     token_version = Column(Integer, default=0, server_default="0", nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow)

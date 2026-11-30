@@ -17,7 +17,10 @@ export const parseApiError = (err, defaultMsg = 'An error occurred.') => {
   return defaultMsg;
 };
 
-export const isAdminTarget = (path) => path === '/admin' || path.startsWith('/admin/');
+export const isAdminTarget = (target) => {
+  const path = target.split(/[?#]/)[0];
+  return path === '/admin' || path.startsWith('/admin/');
+};
 
 const isSameOriginPath = (path) => /^\/(?![/\\])/.test(path);
 

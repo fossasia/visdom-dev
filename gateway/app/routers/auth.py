@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app import account_deletion, invites, password_reset, payments
 from app import email as outbound
 from app.admin.activity import evict_workspace
-from app.admin.identity import active_staff
+from app.admin.identity import STAFF_MIN_PASSWORD, active_staff, lock_user, record_sign_in, staff_password_too_short
 from app.config import settings
 from app.dependencies import (
     commit_or_conflict,
@@ -215,6 +215,8 @@ def login(
 
     cancelled = account_deletion.cancel(user)
     user.last_login_at = utcnow()
+    if settings.ADMIN_ENABLED:
+        record_sign_in(db, user)
     db.commit()
 
     claims = session_claims(user)
@@ -372,6 +374,11 @@ def forgot_password(body: PasswordResetRequest, db: Session = Depends(get_db)):
 @router.post("/reset-password")
 def reset_password(body: PasswordResetConfirm, db: Session = Depends(get_db)):
     """Set a new password from an emailed link, signing out every session."""
+    if password_reset.too_short_for_staff(db, body.token, body.password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Staff accounts need a password of at least {STAFF_MIN_PASSWORD} characters.",
+        )
     if password_reset.redeem(db, body.token, body.password) is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -403,6 +410,11 @@ def change_password(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="The new password is the same as the current one.",
+        )
+    if staff_password_too_short(db, current_user, body.new_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Staff accounts need a password of at least {STAFF_MIN_PASSWORD} characters.",
         )
 
     current_user.password_hash = get_password_hash(body.new_password)
@@ -523,6 +535,7 @@ def request_account_deletion(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="That is not your password.",
         )
+    lock_user(db, current_user.id)
     if active_staff(db, current_user.id):
         raise HTTPException(status_code=409, detail="Stop staff access before deleting this account.")
     preview = _preview(db, current_user)

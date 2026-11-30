@@ -90,6 +90,8 @@ def sentence(action, model, changes, subject) -> str:
         done.update({"id", "is_active", "password_hash"})
     elif verb == "delete":
         return f"Deleted {kind} {subject}."
+    elif verb == "sign_in":
+        return "Signed in."
     elif key == "user":
         if "tier" in changes:
             source = was.get("tier")

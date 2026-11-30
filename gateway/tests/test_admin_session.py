@@ -1,17 +1,19 @@
 # Copyright 2017-present, The Visdom Authors
 import uuid
 
+import anyio
 import pytest
 from fastapi import FastAPI
 from sqlalchemy.orm import sessionmaker
 from staff_accounts import create_staff
+from starlette.exceptions import HTTPException
 from starlette.testclient import TestClient
 
 from app.admin import bootstrap, panel
 from app.admin.panel import StaffAuth
 from app.config import settings
 from app.dependencies import get_db
-from app.models import AdminUser, StaffGrant, User
+from app.models import AdminAction, AdminUser, StaffGrant, User
 from app.routers import auth
 from app.security import get_password_hash
 
@@ -139,3 +141,68 @@ def test_linking_preserves_the_staff_record_and_grants(site):
     db.refresh(staff)
     assert staff.user_id == user.id and staff.role == "admin" and not staff.is_active
     assert db.query(StaffGrant).one().admin_user_id == staff.id
+
+
+def test_staff_sign_in_is_recorded(site):
+    client, db = site
+    member = create_staff(db, "staff@example.org", "support")
+    login(client, member.email)
+    entry = db.query(AdminAction).filter_by(action="sign_in").one()
+    assert entry.admin_email == member.email and entry.row_id == str(member.id)
+    db.refresh(member)
+    assert member.last_login_at is not None
+
+
+def test_other_sign_ins_are_not_recorded(site):
+    client, db = site
+    body = {"email": "user@example.org", "password": "dashboard-password"}
+    response = client.post("/api/v1/auth/register", json=body)
+    assert response.status_code == 201
+    login(client, "user@example.org")
+    member = create_staff(db, "stopped@example.org", "support")
+    member.is_active = False
+    db.commit()
+    login(client, member.email)
+    assert db.query(AdminAction).filter_by(action="sign_in").count() == 0
+
+
+def test_a_late_save_returns_to_its_page(site):
+    client, _ = site
+    page = "http://testserver/admin/user/edit/1?tab=plan"
+    response = client.post("/admin/user/edit/1", headers={"referer": page})
+    assert response.headers["location"] == "/login?next=%2Fadmin%2Fuser%2Fedit%2F1%3Ftab%3Dplan"
+    response = client.post("/admin/user/edit/1", headers={"referer": "https://elsewhere.example/admin/"})
+    assert response.headers["location"] == "/login?next=%2Fadmin%2F"
+
+
+def test_staff_passwords_need_twelve_characters(site):
+    client, db = site
+    member = create_staff(db, "staff@example.org", "support")
+    headers = {"Authorization": f"Bearer {login(client, member.email)}"}
+    body = {"current_password": "dashboard-password", "new_password": "short-pass"}
+    response = client.post("/api/v1/auth/change-password", headers=headers, json=body)
+    assert response.status_code == 400
+    body["new_password"] = "a-long-enough-password"
+    assert client.post("/api/v1/auth/change-password", headers=headers, json=body).status_code == 200
+
+
+def test_bootstrap_refuses_a_second_link_to_one_account(site):
+    _, db = site
+    member = create_staff(db, "staff@example.org", "support")
+    db.add(AdminUser(email="other@example.org", role="viewer"))
+    db.commit()
+    with pytest.raises(SystemExit, match="already linked"):
+        bootstrap.main(["other@example.org", str(member.user_id)])
+
+
+def test_a_staff_link_to_a_changed_account_is_undone(site, monkeypatch):
+    _, db = site
+    member = create_staff(db, "staff@example.org", "support")
+    db.get(User, member.user_id).is_active = False
+    db.commit()
+    view = panel.AdminUserAdmin()
+    with pytest.raises(HTTPException) as refused:
+        anyio.run(view.after_model_change, {}, member, True, None)
+    assert refused.value.status_code == 409
+    db.expire_all()
+    assert db.query(AdminUser).filter_by(email="staff@example.org").count() == 0
