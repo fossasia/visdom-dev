@@ -1,4 +1,5 @@
 {% extends "sqladmin_original/base.html" %}
+{# Use the package base because the local sqladmin/base.html extends this layout. #}
 
 {% macro nav_row(menu, request) %}
 <a class="ap-nav-row {% if menu.is_active(request) %}is-active{% endif %}" href="{{ menu.url(request) }}">
