@@ -47,8 +47,9 @@ describe('parseApiError', () => {
     expect(parseApiError({ response: { data: { detail: '   ' } } }, 'Fallback')).toBe('Fallback');
   });
 
-  it('falls back when detail array is empty or lacks valid msg fields', () => {
+  it('falls back when detail array is empty, whitespace-only, or lacks valid msg fields', () => {
     expect(parseApiError({ response: { data: { detail: [] } } }, 'Fallback')).toBe('Fallback');
+    expect(parseApiError({ response: { data: { detail: [{ msg: '   ' }, { msg: '\t\n' }] } } }, 'Fallback')).toBe('Fallback');
     expect(parseApiError({ response: { data: { detail: [null, {}] } } }, 'Fallback')).toBe('Fallback');
   });
 
@@ -104,13 +105,21 @@ describe('redirectAfterAuth', () => {
     }
   });
 
-  it('uses client-side navigate with replace for internal SPA routes and empty targets', () => {
+  it('uses client-side navigate with replace for internal SPA routes and non-string/empty targets', () => {
     const navigate = vi.fn();
     redirectAfterAuth('/workspaces', navigate);
     expect(navigate).toHaveBeenCalledWith('/workspaces', { replace: true });
 
     navigate.mockClear();
     redirectAfterAuth(null, navigate);
+    expect(navigate).toHaveBeenCalledWith('/', { replace: true });
+
+    navigate.mockClear();
+    redirectAfterAuth(-1, navigate);
+    expect(navigate).toHaveBeenCalledWith('/', { replace: true });
+
+    navigate.mockClear();
+    redirectAfterAuth('   ', navigate);
     expect(navigate).toHaveBeenCalledWith('/', { replace: true });
   });
 });
@@ -137,8 +146,10 @@ describe('resolveExpiresAt', () => {
     expect(resolveExpiresAt('custom', 'not-a-date')).toBeNull();
   });
 
-  it('returns null instead of throwing on invalid presets', () => {
+  it('returns null instead of throwing on invalid or whitespace-only presets', () => {
     expect(resolveExpiresAt('')).toBeNull();
+    expect(resolveExpiresAt('   ')).toBeNull();
+    expect(resolveExpiresAt('\t\n')).toBeNull();
     expect(resolveExpiresAt(null)).toBeNull();
     expect(resolveExpiresAt(undefined)).toBeNull();
     expect(resolveExpiresAt(true)).toBeNull();

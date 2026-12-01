@@ -12,7 +12,12 @@ export const parseApiError = (err, defaultMsg = 'An error occurred.') => {
     return detail;
   }
   if (Array.isArray(detail) && detail.length > 0) {
-    return detail.map((d) => d?.msg).filter(Boolean).join(', ') || defaultMsg;
+    return (
+      detail
+        .map((d) => (typeof d?.msg === 'string' ? d.msg.trim() : ''))
+        .filter(Boolean)
+        .join(', ') || defaultMsg
+    );
   }
   return defaultMsg;
 };
@@ -28,11 +33,12 @@ export const resolvePostAuthTarget = (location) => {
 };
 
 export const redirectAfterAuth = (target, navigate) => {
-  if (typeof target === 'string' && target.startsWith(PROXIED_PREFIX)) {
-    window.location.assign(target);
+  const safeTarget = typeof target === 'string' && target.trim() ? target : '/';
+  if (safeTarget.startsWith(PROXIED_PREFIX)) {
+    window.location.assign(safeTarget);
     return;
   }
-  navigate(target || '/', { replace: true });
+  navigate(safeTarget, { replace: true });
 };
 
 export const EXPIRY_PRESETS = [
@@ -51,10 +57,13 @@ export const resolveExpiresAt = (preset, customValue) => {
     const date = new Date(customValue);
     return Number.isNaN(date.getTime()) ? null : date.toISOString();
   }
-  if (preset === '' || preset === null || preset === undefined || typeof preset === 'boolean') {
-    return null;
-  }
-  const days = Number(preset);
+  const trimmed = typeof preset === 'string' ? preset.trim() : preset;
+  const days =
+    typeof trimmed === 'number'
+      ? trimmed
+      : typeof trimmed === 'string' && /^-?\d+$/.test(trimmed)
+      ? Number(trimmed)
+      : NaN;
   if (!Number.isInteger(days)) return null;
   const date = new Date();
   date.setDate(date.getDate() + days);

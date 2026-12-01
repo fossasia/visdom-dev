@@ -61,6 +61,12 @@ fetchKeys();
       return;
     }
 
+    const expiresAt = resolveExpiresAt(expiryPreset, customExpiresAt);
+    if (expiryPreset !== 'none' && expiresAt === null) {
+      setError('Enter a valid expiration date.');
+      return;
+    }
+
     setSubmitting(true);
     setError('');
     setNewRawKey(null);
@@ -70,7 +76,7 @@ fetchKeys();
         name: keyName,
         scope,
         workspace_ids: scope === 'workspace' ? selectedWorkspaceIds : [],
-        expires_at: resolveExpiresAt(expiryPreset, customExpiresAt),
+        expires_at: expiresAt,
       });
       setNewRawKey(response.data.raw_key);
       setNewKeyWorkspace(slugForKey());
