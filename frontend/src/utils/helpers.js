@@ -7,12 +7,12 @@ export const ROLE_BADGE = {
 };
 
 export const parseApiError = (err, defaultMsg = 'An error occurred.') => {
-  const detail = err.response?.data?.detail;
-  if (typeof detail === 'string') {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) {
     return detail;
   }
-  if (Array.isArray(detail)) {
-    return detail.map((d) => d.msg).join(', ');
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail.map((d) => d?.msg).filter(Boolean).join(', ') || defaultMsg;
   }
   return defaultMsg;
 };
@@ -22,17 +22,17 @@ const PROXIED_PREFIX = '/vis/';
 const isSameOriginPath = (path) => /^\/(?![/\\])/.test(path);
 
 export const resolvePostAuthTarget = (location) => {
-  const next = new URLSearchParams(location.search).get('next');
+  const next = new URLSearchParams(location?.search || '').get('next');
   if (next && isSameOriginPath(next)) return next;
-  return location.state?.from || '/';
+  return location?.state?.from || '/';
 };
 
 export const redirectAfterAuth = (target, navigate) => {
-  if (target.startsWith(PROXIED_PREFIX)) {
+  if (typeof target === 'string' && target.startsWith(PROXIED_PREFIX)) {
     window.location.assign(target);
     return;
   }
-  navigate(target, { replace: true });
+  navigate(target || '/', { replace: true });
 };
 
 export const EXPIRY_PRESETS = [
@@ -47,16 +47,26 @@ export const EXPIRY_PRESETS = [
 export const resolveExpiresAt = (preset, customValue) => {
   if (preset === 'none') return null;
   if (preset === 'custom') {
-    return customValue ? new Date(customValue).toISOString() : null;
+    if (!customValue) return null;
+    const date = new Date(customValue);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
   }
+  if (preset === '' || preset === null || preset === undefined || typeof preset === 'boolean') {
+    return null;
+  }
+  const days = Number(preset);
+  if (!Number.isInteger(days)) return null;
   const date = new Date();
-  date.setDate(date.getDate() + parseInt(preset, 10));
-  return date.toISOString();
+  date.setDate(date.getDate() + days);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 };
 
 export const describeExpiry = (expiresAt) => {
   if (!expiresAt) return { text: 'Never expires', isExpired: false };
   const date = new Date(expiresAt);
+  if (Number.isNaN(date.getTime())) {
+    return { text: 'Unknown expiration', isExpired: false };
+  }
   const isExpired = date.getTime() < Date.now();
   return {
     text: `${isExpired ? 'Expired' : 'Expires'} ${date.toLocaleDateString()}`,
