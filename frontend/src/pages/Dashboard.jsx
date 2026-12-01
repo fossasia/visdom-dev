@@ -155,7 +155,7 @@ fetchWorkspaces();
     <div className="gc-shell">
       <aside className="gc-sidebar">
         <a href="/" className="gc-logo" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <img src="/logo.svg" alt="Visdom Logo" style={{ height: '24px', width: '24px', borderRadius: '4px' }} />
+          <img src="/logo.svg" alt="Visdom Logo" style={{ height: '24px', width: '24px', borderRadius: 'var(--vis-radius-1)' }} />
           <span>visdom</span>
         </a>
 

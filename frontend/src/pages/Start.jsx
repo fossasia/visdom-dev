@@ -6,10 +6,10 @@ import { CLIENT_INSTALL, plotSnippet } from '../utils/quickstart';
 const GITHUB_VISDOM = 'https://github.com/fossasia/visdom';
 const GITHUB_VISDOM_DEV = 'https://github.com/fossasia/visdom-dev';
 
-const BLUE = '#1a6fb0';
-const NAVY = '#3b5998';
-const ORANGE = '#f9a557';
-const GREEN = '#1e7e34';
+const BLUE = 'var(--vis-accent)';
+const NAVY = 'var(--vis-brand)';
+const ORANGE = 'var(--vis-warning)';
+const GREEN = 'var(--vis-success)';
 
 const LIVE_POINTS = 120;
 const LIVE_START = 50;
@@ -74,7 +74,7 @@ const Heat = ({ seed }) => (
   <div className="st-heat" aria-hidden="true">
     {Array.from({ length: 64 }, (_, i) => {
       const r = i % 9 === 0 ? 0.9 : Math.abs(Math.sin(i * 7.3 + seed)) * 0.35;
-      return <i key={i} style={{ background: `rgba(33, 133, 208, ${r.toFixed(2)})` }} />;
+      return <i key={i} style={{ background: 'var(--vis-accent)', opacity: r.toFixed(2) }} />;
     })}
   </div>
 );
@@ -364,7 +364,7 @@ const Start = () => {
               <div className="st-watchers">
                 <i style={{ background: NAVY }}>A</i>
                 <i style={{ background: BLUE }}>R</i>
-                <i style={{ background: '#56688a' }}>S</i>
+                <i style={{ background: 'var(--vis-slate)' }}>S</i>
                 <span className="st-k">watching</span>
               </div>
             </div>

@@ -14,6 +14,7 @@ Start with the [setup guide](README.md) and [contribution rules](CONTRIBUTING.md
 | Test locations and database setup | [Testing](.agents/context/testing.md) |
 | A change that crosses directories | [Change impact map](.agents/context/change-impact-map.md) |
 | A step-by-step guide for a task | [Skills](.agents/skills/README.md) |
+| Colours, type, corners and shadows on any screen | [Design system](DESIGN.md) |
 
 ## CI commands
 

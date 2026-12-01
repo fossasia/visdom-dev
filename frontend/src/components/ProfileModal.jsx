@@ -155,17 +155,17 @@ const ProfileModal = ({ onClose }) => {
           {!isUnchanged && username && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '6px', fontSize: '12px' }}>
               {!USERNAME_PATTERN.test(username) ? (
-                <span style={{ color: 'var(--danger-bg)' }}>
+                <span style={{ color: 'var(--vis-danger-text)' }}>
                   3-30 characters: letters, numbers, underscores, hyphens.
                 </span>
               ) : checkingUsername ? (
-                <span style={{ color: 'var(--text-muted)' }}>Checking availability...</span>
+                <span style={{ color: 'var(--vis-text-muted)' }}>Checking availability...</span>
               ) : usernameAvailable ? (
-                <span style={{ color: 'var(--success-bg)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <span style={{ color: 'var(--vis-success-text)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <Check size={12} /> Available
                 </span>
               ) : (
-                <span style={{ color: 'var(--danger-bg)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <span style={{ color: 'var(--vis-danger-text)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <X size={12} /> Already taken
                 </span>
               )}
