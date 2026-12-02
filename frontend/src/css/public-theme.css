@@ -1,35 +1,26 @@
 /* Copyright 2017-present, The Visdom Authors */
 
-:where(.site-layout, .st-page, #root:has(.site-layout) ~ .visdom-toast-container) {
-  --pub-blue: #20598b;
-  --pub-blue-deep: #16416a;
-  --pub-green: #216449;
-  --pub-cyan: #006e86;
-  --pub-teal: #12645f;
-  --pub-raspberry: #a3245a;
-  --pub-red: #b21f2d;
-  --pub-ink: #172a32;
-  --pub-muted: #455c63;
-  --pub-night: #152c33;
-  --pub-dark-teal: #184c4a;
-  --pub-paper: #f8faf8;
+:where(.site-layout, .st-page) {
+  --pub-blue: #3b5998;
+  --pub-blue-deep: #24386b;
+  --pub-green: #1e7e34;
+  --pub-cyan: #337ab7;
+  --pub-teal: #2f6fed;
+  --pub-raspberry: #e0912f;
+  --pub-red: #b52b27;
+  --pub-ink: #333;
+  --pub-muted: #6b6b6b;
+  --pub-night: #0f1117;
+  --pub-dark-teal: #1a1f2e;
+  --pub-paper: #f5f5f5;
   --pub-white: #fff;
-  --pub-mint: #e7f3ed;
-  --pub-ice: #e7f1f7;
-  --pub-red-tint: #fcebed;
-  --pub-rule: #c9d6d5;
-  --pub-control-border: #71898c;
-  --pub-light-ink: #e5f1f0;
-  --pub-light-muted: #bad1d1;
+  --pub-mint: #e8f3e8;
+  --pub-ice: #e6ecfa;
+  --pub-red-tint: #fbe9e9;
+  --pub-rule: #dedede;
+  --pub-control-border: #6b6b6b;
+  --pub-light-ink: #e2e8f0;
+  --pub-light-muted: #ccc;
   --pub-font: "Helvetica Neue", Helvetica, Arial, sans-serif;
   --pub-mono: ui-monospace, monospace;
-}
-
-#root:has(.site-layout) ~ .visdom-toast-container {
-  .visdom-toast-info { color: var(--pub-blue); background-color: var(--pub-ice); }
-  .visdom-toast-success { color: var(--pub-green); background-color: var(--pub-mint); }
-  .visdom-toast-pill.visdom-toast-success { border-color: var(--pub-green); }
-  .visdom-toast-warning { color: var(--pub-raspberry); background-color: var(--pub-paper); }
-  .visdom-toast-error { color: var(--pub-red); background-color: var(--pub-red-tint); }
-  .visdom-toast-progress { background: currentColor; opacity: 0.7; }
 }

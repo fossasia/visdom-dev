@@ -11,7 +11,7 @@
   letter-spacing: -.045em;
   text-wrap: balance;
 }
-.st-steps { background: var(--pub-mint); }
+.st-steps { background: var(--pub-ice); }
 .st-page .st-step-list {
   list-style: none;
   display: grid;
@@ -25,7 +25,7 @@
   grid-row: span 2;
   gap: 12px;
   min-width: 0;
-  border-top: 2px solid var(--pub-green);
+  border-top: 2px solid var(--pub-blue);
   padding-top: 14px;
 }
 .st-field > :last-child { height: clamp(110px, 10vw, 136px); }
@@ -107,7 +107,7 @@
   text-align: left;
   cursor: pointer;
 }
-.st-runs button:hover { background: var(--pub-mint); }
+.st-runs button:hover { background: var(--pub-ice); }
 .st-runs button[aria-expanded="true"] { border-inline-start-color: var(--pub-blue); background: var(--pub-ice); }
 .st-runs button:focus-visible { outline-offset: -3px; }
 .st-status {

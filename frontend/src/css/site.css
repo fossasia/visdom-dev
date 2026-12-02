@@ -88,7 +88,7 @@
   .site-wordmark-plots { display: inline; }
 }
 .site-layout :focus-visible { outline: 3px solid var(--pub-blue); outline-offset: 2px; }
-.site-footer :focus-visible { outline-color: var(--pub-mint); }
+.site-footer :focus-visible { outline-color: var(--pub-ice); }
 .site-layout .auth-wrapper {
   min-height: calc(100svh - 60px);
   padding: clamp(20px, 4vw, 64px) var(--site-gutter);
