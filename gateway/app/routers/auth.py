@@ -35,6 +35,7 @@ from app.dependencies import (
 )
 from app.models import APIKey, Membership, Plan, User, WorkspaceInvite, utcnow
 from app.schemas import (
+    MIN_PASSWORD_LENGTH,
     AccountDeletionRequest,
     DeletionPreview,
     DeletionScheduled,
@@ -474,7 +475,12 @@ def verify_session(request: Request, db: Session = Depends(get_db)):
 def get_user_profile(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Returns the current authenticated user's profile info."""
     profile = UserResponse.model_validate(current_user).model_dump()
-    return {**profile, "has_staff_access": settings.ADMIN_ENABLED and active_staff(db, current_user.id) is not None}
+    is_staff = active_staff(db, current_user.id) is not None
+    return {
+        **profile,
+        "has_staff_access": settings.ADMIN_ENABLED and is_staff,
+        "password_min_length": STAFF_MIN_PASSWORD if is_staff else MIN_PASSWORD_LENGTH,
+    }
 
 @router.get("/key-check")
 def check_api_key(

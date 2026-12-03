@@ -108,7 +108,7 @@ Optional settings in `.env`: `SMTP_*` and `MAIL_FROM` for sending email (without
 
 ### The staff console
 
-The staff console at `/admin/` uses the dashboard sign-in when `ADMIN_ENABLED=True` and `ADMIN_SECRET` is set. Staff go to the page they requested or, by default, to the console. **Switch to user mode** and **Switch to admin dashboard** let them move between the two. Each staff sign-in is recorded in the audit trail. The console renews its session while open and before a save. If renewal fails, the form stays open for another attempt. Signing out of either place ends the shared session. Staff use dashboard password recovery when email is configured. Changing or resetting a staff password requires at least 12 characters.
+The staff console at `/admin/` uses the dashboard sign-in when `ADMIN_ENABLED=True` and `ADMIN_SECRET` is set. Staff go to the page they requested or, by default, to the console. **Switch to user mode** and **Switch to admin dashboard** let them move between the two. Each staff sign-in is recorded in the audit trail. The console renews its session while open and before a save. If renewal fails, the form stays open for another attempt. Signing out of either place ends the shared session. Staff use dashboard password recovery when email is configured. Changing or resetting an active staff member’s password requires at least 12 characters, including while the console is disabled.
 
 For a new installation, have the first superadmin register a dashboard account and send its **Account ID** from their profile through a trusted channel. Confirm their identity and email before granting access. In the gateway container, run:
 

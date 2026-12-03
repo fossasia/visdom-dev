@@ -6,7 +6,8 @@ from fastapi import HTTPException, Response
 
 from app import email as outbound
 from app import password_reset
-from app.models import PasswordReset, User
+from app.config import settings
+from app.models import AdminUser, PasswordReset, User
 from app.routers import auth
 from app.schemas import PasswordChange
 from app.security import verify_password
@@ -53,6 +54,31 @@ def test_the_new_password_has_to_be_different(client, make_user):
 def test_a_short_password_is_refused(client, make_user):
     user = make_user()
     assert _change(client, user["headers"], user["password"], "abc").status_code == 422
+
+
+@pytest.mark.parametrize("console_enabled", [True, False], ids=["console-on", "console-off"])
+@pytest.mark.parametrize("staff_active", [True, False, None], ids=["staff", "stopped-staff", "ordinary"])
+def test_profile_reports_the_password_minimum_enforced_for_the_account(
+    client, db_session, make_user, monkeypatch, console_enabled, staff_active,
+):
+    monkeypatch.setattr(settings, "ADMIN_ENABLED", console_enabled)
+    account = make_user()
+    if staff_active is not None:
+        user = db_session.query(User).filter_by(email=account["email"]).one()
+        db_session.add(AdminUser(user_id=user.id, email=user.email, role="support", is_active=staff_active))
+        db_session.commit()
+
+    response = client.get(f"{AUTH}/me", headers=account["headers"])
+    assert response.status_code == 200
+    profile = response.json()
+    minimum = 12 if staff_active else 6
+    assert profile["password_min_length"] == minimum
+    assert profile["has_staff_access"] is (console_enabled and staff_active is True)
+
+    too_short = _change(client, account["headers"], account["password"], "a" * (minimum - 1))
+    assert too_short.status_code == (400 if staff_active else 422)
+    assert _change(client, account["headers"], account["password"], "a" * minimum).status_code == 200
+
 
 def test_being_signed_in_is_needed_to_change_it(client):
     anonymous = client.post(

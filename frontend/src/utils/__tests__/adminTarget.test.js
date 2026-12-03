@@ -1,8 +1,8 @@
 /* Copyright 2017-present, The Visdom Authors */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { isAdminTarget, resolvePostAuthTarget } from '../helpers';
+import { isAdminTarget, redirectAfterAuth, resolvePostAuthTarget } from '../helpers';
 
 describe('isAdminTarget', () => {
   it('recognises console pages with a query or fragment', () => {
@@ -17,9 +17,20 @@ describe('isAdminTarget', () => {
     expect(isAdminTarget('/')).toBe(false);
     expect(isAdminTarget('/workspaces?next=/admin/')).toBe(false);
   });
+
+  it('matches the page a browser reaches after resolving path segments', () => {
+    expect(isAdminTarget('/account/../admin/user/list?tab=roles#staff')).toBe(true);
+    expect(isAdminTarget('/admin/../')).toBe(false);
+  });
 });
 
 describe('resolvePostAuthTarget', () => {
+  it('keeps the query and fragment on a resolved bookmark', () => {
+    const next = '/account/../admin/user/list?tab=roles#staff';
+    expect(resolvePostAuthTarget({ search: '?' + new URLSearchParams({ next }) }))
+      .toBe('/admin/user/list?tab=roles#staff');
+  });
+
   it('keeps the fragment in an explicit target', () => {
     expect(resolvePostAuthTarget({
       search: '?next=%2Fadmin%3Fpage%3D2%23roles',
@@ -35,4 +46,10 @@ describe('resolvePostAuthTarget', () => {
     })).toBe('/share/invite');
     expect(resolvePostAuthTarget({ state: { from: 'https://example.org/' } })).toBe('/');
   });
+});
+
+it('opens a resolved dashboard destination with the dashboard router', () => {
+  const navigate = vi.fn();
+  redirectAfterAuth('/admin/../?view=all#plans', navigate);
+  expect(navigate).toHaveBeenCalledWith('/?view=all#plans', { replace: true });
 });

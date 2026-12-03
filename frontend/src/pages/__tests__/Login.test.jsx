@@ -1,6 +1,6 @@
 /* Copyright 2017-present, The Visdom Authors */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -59,6 +59,19 @@ describe('Login', () => {
       expect(mocks.login).toHaveBeenCalledWith('test@example.com', 'password123');
       expect(mocks.redirectAfterAuth).toHaveBeenCalledWith('/', expect.any(Function));
     });
+  });
+
+  it('waits for the existing session before accepting sign-in', async () => {
+    mocks.auth = { loading: true };
+    const user = userEvent.setup();
+    renderLogin();
+    await user.type(screen.getByPlaceholderText('you@example.com'), 'staff@example.com');
+    const password = screen.getByPlaceholderText('••••••••');
+    await user.type(password, 'password123{Enter}');
+    fireEvent.submit(password.form);
+
+    expect(screen.getByRole('button', { name: 'Checking session...' })).toBeDisabled();
+    expect(mocks.login).not.toHaveBeenCalled();
   });
 
   it('returns a refreshed staff session to its bookmarked page', async () => {

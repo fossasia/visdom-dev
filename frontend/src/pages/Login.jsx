@@ -59,6 +59,7 @@ const Login = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading || submitting) return;
     setError('');
     usedForm.current = true;
     setSubmitting(true);
@@ -156,7 +157,7 @@ const Login = () => {
             />
           </div>
 
-          <button type="submit" disabled={submitting} className="visdom-btn" style={{
+          <button type="submit" disabled={loading || submitting} className="visdom-btn" style={{
             width: '100%',
             height: '32px',
             backgroundColor: '#3b5998',
@@ -164,7 +165,7 @@ const Login = () => {
             borderColor: '#2f477a',
             marginTop: '6px'
           }}>
-            {submitting ? 'Signing in...' : 'Sign In'}
+            {loading ? 'Checking session...' : submitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
 

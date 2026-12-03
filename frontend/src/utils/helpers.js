@@ -17,30 +17,33 @@ export const parseApiError = (err, defaultMsg = 'An error occurred.') => {
   return defaultMsg;
 };
 
-export const isAdminTarget = (target) => {
-  const path = target.split(/[?#]/)[0];
-  return path === '/admin' || path.startsWith('/admin/');
+const localTarget = (target) => {
+  if (typeof target !== 'string' || !/^\/(?![/\\])/.test(target) || /[\r\n\t]/.test(target)) return null;
+  const url = new URL(target, window.location.origin);
+  if (url.origin !== window.location.origin || url.pathname.startsWith('//')) return null;
+  return url.href.slice(url.origin.length);
 };
 
-const isSameOriginPath = (path) =>
-  typeof path === 'string' && /^\/(?![/\\])/.test(path) && !/[\r\n\t]/.test(path);
+const isAdminPath = (path) => path === '/admin' || path.startsWith('/admin/');
+export const isAdminTarget = (target) => isAdminPath((localTarget(target) ?? '').split(/[?#]/)[0]);
 
 export const resolvePostAuthTarget = (location, fallback = '/') => {
-  const next = new URLSearchParams(location.search).get('next');
-  if (isSameOriginPath(next)) {
+  const next = localTarget(new URLSearchParams(location.search).get('next'));
+  if (next) {
     // The browser keeps a bookmark's fragment when the server redirects to login.
     return location.hash && !next.includes('#') ? next + location.hash : next;
   }
-  const from = location.state?.from;
-  return isSameOriginPath(from) ? from : fallback;
+  return localTarget(location.state?.from) ?? fallback;
 };
 
 export const redirectAfterAuth = (target, navigate) => {
-  if (target.startsWith('/vis/') || isAdminTarget(target)) {
-    window.location.assign(target);
+  const destination = localTarget(target) ?? '/';
+  const path = destination.split(/[?#]/)[0];
+  if (path.startsWith('/vis/') || isAdminPath(path)) {
+    window.location.assign(destination);
     return;
   }
-  navigate(target, { replace: true });
+  navigate(destination, { replace: true });
 };
 
 export const EXPIRY_PRESETS = [

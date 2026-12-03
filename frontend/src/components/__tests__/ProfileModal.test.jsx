@@ -184,6 +184,8 @@ describe('ProfileModal', () => {
 
     it('saves an available username, updates the signed-in user and closes', async () => {
       const user = userEvent.setup();
+      const policy = { has_staff_access: false, password_min_length: 12 };
+      mocks.auth.user = { ...ACCOUNT, ...policy };
       const updated = { ...ACCOUNT, username: 'alice_new' };
       mocks.api.patch.mockResolvedValue({ data: updated });
       const onClose = renderProfile();
@@ -194,7 +196,7 @@ describe('ProfileModal', () => {
 
       await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
       expect(mocks.api.patch).toHaveBeenCalledExactlyOnceWith('/auth/me/username', { username: 'alice_new' });
-      expect(mocks.auth.setUser).toHaveBeenCalledWith(updated);
+      expect(mocks.auth.setUser).toHaveBeenCalledWith({ ...updated, ...policy });
       expect(mocks.toast.success).toHaveBeenCalledWith('Username updated.');
     });
 
@@ -219,9 +221,13 @@ describe('ProfileModal', () => {
   });
 
   describe('password changes', () => {
-    it('shows the staff password minimum and checks it before saving', async () => {
+    it.each([
+      ['staff with console access', { has_staff_access: true, password_min_length: 12 }],
+      ['staff with the console disabled', { has_staff_access: false, password_min_length: 12 }],
+      ['an older staff profile', { has_staff_access: true }],
+    ])('checks the password minimum before saving for %s', async (_, profile) => {
       const user = userEvent.setup();
-      mocks.auth.user = { ...ACCOUNT, has_staff_access: true };
+      mocks.auth.user = { ...ACCOUNT, ...profile };
       renderProfile();
 
       expect(screen.getByLabelText('New password', { exact: true })).toHaveAttribute('placeholder', 'At least 12 characters');
@@ -233,6 +239,7 @@ describe('ProfileModal', () => {
 
     it.each([
       ['short', 'short', 'Password should have at least 6 characters.'],
+      ['🌱'.repeat(5), '🌱'.repeat(5), 'Password should have at least 6 characters.'],
       ['new-secret', 'different-secret', 'Passwords do not match.'],
     ])('rejects invalid passwords before contacting the API: %s', async (password, confirmation, message) => {
       const user = userEvent.setup();
@@ -264,17 +271,18 @@ describe('ProfileModal', () => {
 
     it('changes the password, replaces the token and clears the password fields', async () => {
       const user = userEvent.setup();
+      mocks.auth.user = { ...ACCOUNT, password_min_length: 6, has_staff_access: false };
       mocks.api.post.mockResolvedValue({ data: { access_token: 'replacement-token' } });
       const onClose = renderProfile();
 
-      await enterPasswords(user);
+      await enterPasswords(user, 'a'.repeat(6));
       await user.click(screen.getByRole('button', { name: 'Change Password' }));
 
       await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith(
         'Password changed. Other devices have been signed out.'
       ));
       expect(mocks.api.post).toHaveBeenCalledExactlyOnceWith('/auth/change-password', {
-        current_password: 'old-secret', new_password: 'new-secret',
+        current_password: 'old-secret', new_password: 'a'.repeat(6),
       });
       expect(mocks.auth.setAccessToken).toHaveBeenCalledWith('replacement-token');
       expect(screen.getByLabelText('Current password')).toHaveValue('');

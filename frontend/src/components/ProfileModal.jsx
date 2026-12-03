@@ -13,7 +13,7 @@ const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,30}$/;
 
 const ProfileModal = ({ onClose }) => {
   const { user, setUser, setAccessToken } = useAuth();
-  const minPasswordLength = user?.has_staff_access ? 12 : 6;
+  const minPasswordLength = user?.password_min_length ?? (user?.has_staff_access ? 12 : 6);
   const [username, setUsername] = useState(user?.username || '');
   const [usernameAvailable, setUsernameAvailable] = useState(null);
   const [checkingUsername, setCheckingUsername] = useState(false);
@@ -79,7 +79,7 @@ const ProfileModal = ({ onClose }) => {
 
   const handleChangePassword = async (e) => {
     e.preventDefault();
-    if (newPassword.length < minPasswordLength) {
+    if (Array.from(newPassword).length < minPasswordLength) {
       toast.error(`Password should have at least ${minPasswordLength} characters.`);
       return;
     }

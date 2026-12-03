@@ -96,12 +96,15 @@ def test_an_email_match_does_not_grant_access(site):
         "/api/v1/auth/register", json={"email": "staff@example.org", "password": "dashboard-password"}
     )
     assert response.status_code == 201
+    assert "password_min_length" not in response.json()
     token = login(client, "staff@example.org")
     refused = client.get("/admin/user/list?page=2")
     assert refused.status_code == 403
     assert 'href="/login?next=%2Fadmin%2Fuser%2Flist%3Fpage%3D2"' in refused.text
     assert "Sign in with a staff account" in refused.text
-    assert not client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).json()["has_staff_access"]
+    profile = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).json()
+    assert not profile["has_staff_access"]
+    assert profile["password_min_length"] == 6
 
 
 def test_access_follows_the_current_user_and_staff_record(site):
