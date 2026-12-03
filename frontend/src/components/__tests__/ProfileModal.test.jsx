@@ -219,6 +219,18 @@ describe('ProfileModal', () => {
   });
 
   describe('password changes', () => {
+    it('shows the staff password minimum and checks it before saving', async () => {
+      const user = userEvent.setup();
+      mocks.auth.user = { ...ACCOUNT, has_staff_access: true };
+      renderProfile();
+
+      expect(screen.getByLabelText('New password', { exact: true })).toHaveAttribute('placeholder', 'At least 12 characters');
+      await enterPasswords(user, 'a'.repeat(11));
+      await user.click(screen.getByRole('button', { name: 'Change Password' }));
+      expect(mocks.toast.error).toHaveBeenCalledWith('Password should have at least 12 characters.');
+      expect(mocks.api.post).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['short', 'short', 'Password should have at least 6 characters.'],
       ['new-secret', 'different-secret', 'Passwords do not match.'],

@@ -1,21 +1,20 @@
 # Copyright 2017-present, The Visdom Authors
 import uuid
 
-import anyio
 import pytest
 from fastapi import FastAPI
 from sqlalchemy.orm import sessionmaker
 from staff_accounts import create_staff
-from starlette.exceptions import HTTPException
 from starlette.testclient import TestClient
 
+from app import account_deletion
 from app.admin import bootstrap, panel
 from app.admin.panel import StaffAuth
 from app.config import settings
 from app.dependencies import get_db
 from app.models import AdminAction, AdminUser, StaffGrant, User
 from app.routers import auth
-from app.security import get_password_hash
+from app.security import get_password_hash, verify_password
 
 
 @pytest.mark.parametrize("secure", [True, False])
@@ -28,6 +27,8 @@ def test_the_staff_cookie_follows_the_secure_cookie_setting(monkeypatch, secure)
 def test_the_staff_cookie_stays_on_the_admin_path():
     backend = StaffAuth(secret_key="not-a-real-secret")
     assert backend.middlewares[0].kwargs["path"] == "/admin"
+    assert backend.middlewares[0].kwargs["session_cookie"] == "visdom_staff"
+    assert backend.middlewares[0].kwargs["secret_key"] != "not-a-real-secret"
 
 
 @pytest.fixture
@@ -74,9 +75,14 @@ def test_shared_login_and_logout(site):
     headers = {"Authorization": f"Bearer {token}"}
     assert client.get("/api/v1/auth/me", headers=headers).json()["has_staff_access"]
     assert client.get("/admin/user/list").status_code == 200
+    assert client.cookies.get("visdom_staff")
+    assert not client.cookies.get("session")
     assert client.get("/admin/admin-user/list").status_code == 403
     response = client.post("/api/v1/auth/logout?return_to_login=true")
     assert response.status_code == 303 and response.headers["location"] == "/login"
+    assert not client.cookies.get("visdom_staff")
+    cleared = response.headers.get_list("set-cookie")
+    assert any(cookie.startswith("session=") and "Path=/admin" in cookie for cookie in cleared)
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
     client.cookies.set("session_token", token)
     assert client.get("/admin/").status_code == 303
@@ -91,7 +97,10 @@ def test_an_email_match_does_not_grant_access(site):
     )
     assert response.status_code == 201
     token = login(client, "staff@example.org")
-    assert client.get("/admin/").status_code == 403
+    refused = client.get("/admin/user/list?page=2")
+    assert refused.status_code == 403
+    assert 'href="/login?next=%2Fadmin%2Fuser%2Flist%3Fpage%3D2"' in refused.text
+    assert "Sign in with a staff account" in refused.text
     assert not client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).json()["has_staff_access"]
 
 
@@ -153,6 +162,12 @@ def test_staff_sign_in_is_recorded(site):
     assert member.last_login_at is not None
 
 
+def test_new_staff_have_no_previous_console_password(site):
+    _, db = site
+    member = create_staff(db, "new-staff@example.org", "support")
+    assert not verify_password("dashboard-password", member.password_hash)
+
+
 def test_other_sign_ins_are_not_recorded(site):
     client, db = site
     body = {"email": "user@example.org", "password": "dashboard-password"}
@@ -196,14 +211,34 @@ def test_bootstrap_refuses_a_second_link_to_one_account(site):
         bootstrap.main(["renamed@example.org", str(member.user_id)])
 
 
-def test_a_staff_link_to_a_changed_account_is_undone(site, monkeypatch):
-    _, db = site
-    member = create_staff(db, "staff@example.org", "support")
-    db.get(User, member.user_id).is_active = False
+@pytest.mark.parametrize("standing", ["active", "suspended", "trashed", "pending", "unlinked", "renamed"])
+def test_reactivating_staff_requires_the_same_eligible_dashboard_account(site, standing):
+    client, db = site
+    operator = create_staff(db, "operator@example.org", "superadmin")
+    member = create_staff(db, "colleague@example.org", "support")
+    user = db.get(User, member.user_id)
+    member.is_active = False
+    if standing == "unlinked":
+        member.user_id = None
+    elif standing == "renamed":
+        user.email = "changed@example.org"
+    elif standing == "suspended":
+        user.is_active = False
     db.commit()
-    view = panel.AdminUserAdmin()
-    with pytest.raises(HTTPException) as refused:
-        anyio.run(view.after_model_change, {}, member, True, None)
-    assert refused.value.status_code == 409
-    db.expire_all()
-    assert db.query(AdminUser).filter_by(email="staff@example.org").count() == 0
+    if standing == "trashed":
+        account_deletion.trash(db, user.id, operator.email)
+    elif standing == "pending":
+        account_deletion.request(db, user)
+
+    login(client, operator.email)
+    saved = client.post(f"/admin/admin-user/edit/{member.id}", data={"is_active": "y"})
+    assert saved.status_code == (302 if standing == "active" else 400)
+    db.refresh(member)
+    assert member.is_active == (standing == "active")
+    assert member.user_id == (None if standing == "unlinked" else user.id)
+    changes = db.query(AdminAction).filter_by(action="update", row_id=str(member.id)).all()
+    if standing == "active":
+        assert len(changes) == 1
+        assert changes[0].changes == {"is_active": True, "was": {"is_active": False}}
+    else:
+        assert changes == []

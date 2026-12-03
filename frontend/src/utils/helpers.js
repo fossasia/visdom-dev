@@ -22,12 +22,17 @@ export const isAdminTarget = (target) => {
   return path === '/admin' || path.startsWith('/admin/');
 };
 
-const isSameOriginPath = (path) => /^\/(?![/\\])/.test(path);
+const isSameOriginPath = (path) =>
+  typeof path === 'string' && /^\/(?![/\\])/.test(path) && !/[\r\n\t]/.test(path);
 
-export const resolvePostAuthTarget = (location) => {
+export const resolvePostAuthTarget = (location, fallback = '/') => {
   const next = new URLSearchParams(location.search).get('next');
-  if (next && isSameOriginPath(next)) return next;
-  return location.state?.from || '/';
+  if (isSameOriginPath(next)) {
+    // The browser keeps a bookmark's fragment when the server redirects to login.
+    return location.hash && !next.includes('#') ? next + location.hash : next;
+  }
+  const from = location.state?.from;
+  return isSameOriginPath(from) ? from : fallback;
 };
 
 export const redirectAfterAuth = (target, navigate) => {

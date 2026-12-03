@@ -151,7 +151,7 @@ def test_a_deleted_account_is_named_by_email_and_username(admin_client):
 
     trail = admin_client.get("/admin/admin-action/list", follow_redirects=False)
     assert trail.status_code == 200
-    assert "Deleted account gone@example.com (gone-user)." in trail.text
+    assert "Deleted account gone@example.com (gone-user) for good." in trail.text
 
 
 def test_a_deleted_account_with_no_name_kept_does_not_show_its_id(admin_client):
@@ -164,7 +164,7 @@ def test_a_deleted_account_with_no_name_kept_does_not_show_its_id(admin_client):
 
     trail = admin_client.get("/admin/admin-action/list", follow_redirects=False)
     assert trail.status_code == 200
-    assert "Deleted account (name not recorded)." in trail.text
+    assert "Deleted account (name not recorded) for good." in trail.text
     assert row_id not in trail.text
 
 
@@ -556,11 +556,12 @@ def _staff_form(db, email, role="support"):
 
 def test_a_superadmin_can_add_a_staff_account(admin_client):
     """The reason this exists: adding a colleague without a shell on the box."""
-    from app.models import AdminUser
+    from app.models import AdminAction, AdminUser
 
+    data = _staff_form(admin_client.staff_db, "new-colleague@example.com")
     made = admin_client.post(
         "/admin/admin-user/create",
-        data=_staff_form(admin_client.staff_db, "new-colleague@example.com"),
+        data=data,
         follow_redirects=False,
     )
     assert made.status_code in (302, 303), made.text
@@ -573,6 +574,10 @@ def test_a_superadmin_can_add_a_staff_account(admin_client):
     )
     assert added is not None
     assert added.role == "support"
+    assert str(added.user_id) == data["user_id"]
+    entry = admin_client.staff_db.query(AdminAction).filter_by(action="create", row_id=str(added.id)).one()
+    assert entry.admin_email == "staff@example.com"
+    assert entry.changes == data
 
 
 def test_staff_creation_requires_the_confirmed_account_id(admin_client):
@@ -677,6 +682,88 @@ def test_active_staff_cannot_be_stopped_through_the_dashboard_account(admin_clie
     assert refused.status_code == 400
     db.refresh(user)
     assert user.is_active and user.trashed_at is None
+
+
+def test_trash_keeps_active_staff_and_audits_accounts_that_moved(admin_client):
+    from app.models import AdminAction
+
+    db = admin_client.staff_db
+    operator = db.query(User).filter_by(email="staff@example.com").one()
+    other = _account(db)
+    token_version = operator.token_version
+    response = admin_client.post(
+        "/admin/account-trash",
+        data={"intent": "trash", "row_ids": [str(operator.id), str(other.id)]},
+        headers={"origin": str(admin_client.base_url).rstrip("/")},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "notice_kind=info" in response.headers["location"]
+    db.expire_all()
+    assert operator.is_active and operator.trashed_at is None and operator.token_version == token_version
+    assert other.trashed_at is not None and not other.is_active
+    assert admin_client.get("/admin/admin-user/list").status_code == 200
+    entries = db.query(AdminAction).filter_by(action="update", model="User").all()
+    assert [entry.row_id for entry in entries] == [str(other.id)]
+
+
+def test_restoring_a_suspended_dashboard_account_does_not_reactivate_staff(admin_client):
+    from app import account_deletion
+
+    db = admin_client.staff_db
+    member = create_staff(db, "suspended@example.org", "support")
+    user = db.get(User, member.user_id)
+    form = f"/admin/admin-user/edit/{member.id}"
+    assert admin_client.post(form, data={}, follow_redirects=False).status_code == 302
+    assert admin_client.post(
+        f"/admin/user/edit/{user.id}", data=_user_form(user, is_active="false"), follow_redirects=False
+    ).status_code == 302
+    assert account_deletion.trash(db, user.id, "staff@example.com") == user.email
+    assert account_deletion.restore(db, user.id) == user.email
+    assert admin_client.post(form, data={"is_active": "y"}, follow_redirects=False).status_code == 400
+    db.expire_all()
+    assert not user.is_active and user.trashed_at is None and not member.is_active
+
+
+@pytest.mark.parametrize("source", ["trash", "sweep"])
+def test_permanent_deletion_keeps_an_older_account_with_active_staff_access(admin_client, source):
+    import datetime
+
+    from app import account_deletion
+    from app.models import AdminAction, utcnow
+
+    db = admin_client.staff_db
+    member = create_staff(db, "pending@example.org", "support")
+    user_id = member.user_id
+    user = db.get(User, user_id)
+    if source == "trash":
+        user.is_active = False
+        user.trashed_at = utcnow()
+    else:
+        user.deletion_requested_at = utcnow() - datetime.timedelta(days=account_deletion.GRACE_DAYS + 1)
+    db.commit()
+
+    def remove():
+        if source == "sweep":
+            return account_deletion.erase(db, user_id) is not None
+        response = admin_client.post(
+            "/admin/account-trash",
+            data={"intent": "delete", "row_ids": str(user_id)},
+            headers={"origin": str(admin_client.base_url).rstrip("/")},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        return "notice_kind=success" in response.headers["location"]
+
+    assert not remove()
+    db.expire_all()
+    assert db.get(User, user_id) is not None and member.is_active
+    assert db.query(AdminAction).filter_by(action="delete", row_id=str(user_id)).count() == 0
+    assert admin_client.post(f"/admin/admin-user/edit/{member.id}", data={}, follow_redirects=False).status_code == 302
+    assert remove()
+    db.expire_all()
+    assert db.get(User, user_id) is None
+    assert db.query(AdminAction).filter_by(action="delete", row_id=str(user_id)).count() == 1
 
 
 def test_editing_a_staff_account_cannot_change_the_role(admin_client):

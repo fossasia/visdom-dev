@@ -7,7 +7,7 @@
 import sys
 
 from app.admin import roles
-from app.admin.identity import confirmed_user
+from app.admin.identity import lock_confirmed_user
 from app.database import SessionLocal
 from app.models import AdminUser
 
@@ -21,7 +21,7 @@ def main(argv):
         sys.exit("role must be one of: %s" % ", ".join(roles.ROLES))
 
     with SessionLocal() as db:
-        user = confirmed_user(db, user_id, email, lock=True)
+        user = lock_confirmed_user(db, user_id, email)
         if user is None:
             sys.exit("No active dashboard account matches that ID and email.")
         admin = db.query(AdminUser).filter_by(email=email).with_for_update().one_or_none()

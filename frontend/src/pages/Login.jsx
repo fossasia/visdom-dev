@@ -23,13 +23,14 @@ const Login = () => {
   const confirm = useConfirm();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = resolvePostAuthTarget(location);
+  const from = resolvePostAuthTarget(location, null);
+  const wantsStaffConsole = from !== null && isAdminTarget(from);
 
   useEffect(() => {
-    if (!loading && user?.has_staff_access && !usedForm.current && isAdminTarget(from)) {
+    if (!loading && user?.has_staff_access && !usedForm.current && wantsStaffConsole) {
       redirectAfterAuth(from, navigate);
     }
-  }, [from, loading, user, navigate]);
+  }, [from, wantsStaffConsole, loading, user, navigate]);
 
   const offerRenewal = async () => {
     let subscription;
@@ -68,8 +69,8 @@ const Login = () => {
         toast.success('Welcome back. Your account is no longer set to be deleted.', { duration: 8000 });
         await offerRenewal();
       }
-      const staffHome = signedIn?.has_staff_access && from === '/' && !location.state?.from;
-      redirectAfterAuth(staffHome ? '/admin/' : from, navigate);
+      const home = signedIn?.has_staff_access ? '/admin/' : '/';
+      redirectAfterAuth(from ?? home, navigate);
     } catch (err) {
       const detail = err.response?.data?.detail;
       let errorMsg = 'Login failed. Please check your credentials.';
@@ -99,10 +100,10 @@ const Login = () => {
               <span>visdom</span>
             </Link>
           </h2>
-          <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{isAdminTarget(from) ? 'Sign in to the staff console' : 'Sign in to manage your workspaces'}</div>
+          <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{wantsStaffConsole ? 'Sign in to the staff console' : 'Sign in to manage your workspaces'}</div>
         </div>
 
-        {!loading && user && !user.has_staff_access && isAdminTarget(from) && (
+        {!loading && user && !user.has_staff_access && wantsStaffConsole && (
           <div role="status" style={{ color: 'var(--text-muted)', fontSize: '13px', marginBottom: '16px', textAlign: 'center' }}>
             You are signed in as {user.email}, which has no staff access. Sign in with a staff account to continue.
           </div>

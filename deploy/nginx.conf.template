@@ -36,6 +36,17 @@ map $shard_key_path $shard_key {
     ""      $http_x_visdom_workspace;
 }
 
+# Socket authorization must reach the gateway on each handshake or polling request.
+map $uri $is_visdom_socket {
+    default 0;
+    "~^/vis/(?:w/[^/]+/)?(?:vis_)?socket(?:_wrap)?/?$" 1;
+}
+
+map "$is_visdom_socket:$http_x_visdom_workspace" $socket_missing_workspace {
+    default 0;
+    "1:"    1;
+}
+
 map $http_x_forwarded_proto $forwarded_scheme {
     default   $scheme;
     "~^https$" https;
@@ -119,6 +130,8 @@ server {
         proxy_set_header X-API-KEY $http_x_api_key;
 
         proxy_cache auth_cache;
+        proxy_cache_bypass $fresh_socket_auth $http_upgrade;
+        proxy_no_cache $fresh_socket_auth $http_upgrade;
         proxy_cache_key "$cookie_session_token|$http_x_api_key";
         proxy_cache_valid 200 5s;
         proxy_cache_valid 401 403 5s;
@@ -189,6 +202,7 @@ server {
     }
 
     location ~ ^/vis/w/(?<ws_slug>[^/]+)/(?<vis_rest>.*)$ {
+        set $fresh_socket_auth $is_visdom_socket;
         auth_request /_auth_verify;
         error_page 401 = @auth_redirect;
 
@@ -214,6 +228,10 @@ server {
     }
 
     location /vis/ {
+        set $fresh_socket_auth $is_visdom_socket;
+        if ($socket_missing_workspace) {
+            return 400 "Choose a workspace before opening a Visdom socket.";
+        }
         auth_request /_auth_verify;
         error_page 401 = @auth_redirect;
 

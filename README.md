@@ -108,7 +108,7 @@ Optional settings in `.env`: `SMTP_*` and `MAIL_FROM` for sending email (without
 
 ### The staff console
 
-The staff console at `/admin/` uses the dashboard sign-in when `ADMIN_ENABLED=True` and `ADMIN_SECRET` is set. Staff land in the console after signing in, and switch between it and the dashboard with **Switch to user mode** and **Switch to admin dashboard**. Other accounts never see the switch. Each staff sign-in is written to the audit trail. The console renews its session while it is open, so a form is never lost to an expired session. Signing out of either one ends the shared session. Staff use the dashboard password recovery flow, and their passwords must be at least 12 characters.
+The staff console at `/admin/` uses the dashboard sign-in when `ADMIN_ENABLED=True` and `ADMIN_SECRET` is set. Staff go to the page they requested or, by default, to the console. **Switch to user mode** and **Switch to admin dashboard** let them move between the two. Each staff sign-in is recorded in the audit trail. The console renews its session while open and before a save. If renewal fails, the form stays open for another attempt. Signing out of either place ends the shared session. Staff use dashboard password recovery when email is configured. Changing or resetting a staff password requires at least 12 characters.
 
 For a new installation, have the first superadmin register a dashboard account and send its **Account ID** from their profile through a trusted channel. Confirm their identity and email before granting access. In the gateway container, run:
 
@@ -124,7 +124,7 @@ Replace `CONFIRMED_USER_ID` with the actual ID. A superadmin can add other staff
 docker compose exec gateway python -m app.admin.bootstrap you@example.org CONFIRMED_USER_ID
 ```
 
-Omitting the role preserves the staff record, grants, audit history, and active status. Unlinked records have no access. Confirm the first superadmin can open a bookmarked admin page through the shared login before reopening the console. The migration keeps the old staff password column, so the previous gateway keeps working while it drains and a rollback needs no password resets. A later release removes that column and the unused `users.is_staff` column.
+Omitting the role preserves the staff record, grants, audit history, and active status. Confirm the first superadmin can open a bookmarked admin page through the shared login before reopening the console. The migration keeps the old staff password column while older gateway workers drain. On rollback, staff who had a console password before the upgrade can use that password again. For each active staff member created under shared login, run the previous gateway's `python -m app.admin.bootstrap EMAIL ROLE` and set a console password. Use their existing role. The dashboard password is separate on that version.
 
 ## Testing
 

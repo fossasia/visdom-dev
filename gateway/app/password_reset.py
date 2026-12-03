@@ -17,12 +17,16 @@ import datetime
 import hashlib
 import secrets
 
-from app.admin.identity import staff_password_too_short
+from app.admin.identity import lock_user, staff_password_too_short
 from app.models import PasswordReset, User, utcnow
 from app.security import get_password_hash
 
 LINK_MINUTES = 60
 PER_HOUR = 3
+
+
+class StaffPasswordTooShort(ValueError):
+    """The link is usable, but the new password is too short for this staff account."""
 
 
 def _digest(token: str) -> str:
@@ -64,31 +68,27 @@ def spend_all(db, user: User, now: datetime.datetime | None = None) -> None:
     ).update({PasswordReset.used_at: now or utcnow()}, synchronize_session=False)
 
 
-def too_short_for_staff(db, token: str, password: str) -> bool:
-    reset = db.query(PasswordReset).filter(PasswordReset.token_hash == _digest(token)).first()
-    user = db.get(User, reset.user_id) if reset else None
-    return user is not None and staff_password_too_short(db, user, password)
-
-
 def redeem(db, token: str, password: str, now: datetime.datetime | None = None) -> User | None:
     """Set ``password`` on the account ``token`` belongs to, or None if the link is no good.
 
-    The link is claimed with one conditional update, so two requests racing on
-    the same token cannot both succeed.
+    The account lock serializes password selection with staff access changes.
+    A StaffPasswordTooShort refusal leaves the link available for another try.
     """
-    now = now or utcnow()
-    reset = db.query(PasswordReset).filter(PasswordReset.token_hash == _digest(token)).first()
+    reset = db.query(PasswordReset.id, PasswordReset.user_id).filter_by(token_hash=_digest(token)).one_or_none()
     if reset is None:
         return None
-    user = db.query(User).filter(User.id == reset.user_id).with_for_update().populate_existing().first()
-    if user is None or not user.is_active:
+    user = lock_user(db, reset.user_id, User.is_active.is_(True))
+    if user is None:
         return None
-    claimed = (
-        db.query(PasswordReset)
-        .filter(PasswordReset.id == reset.id, PasswordReset.used_at.is_(None), PasswordReset.expires_at > now)
-        .update({PasswordReset.used_at: now}, synchronize_session=False)
+    now = now or utcnow()
+    available = db.query(PasswordReset).filter(
+        PasswordReset.id == reset.id, PasswordReset.used_at.is_(None), PasswordReset.expires_at > now
     )
-    if claimed != 1:
+    if staff_password_too_short(db, user, password):
+        if available.first() is None:
+            return None
+        raise StaffPasswordTooShort
+    if available.update({PasswordReset.used_at: now}, synchronize_session=False) != 1:
         return None
     user.password_hash = get_password_hash(password)
     user.token_version = (user.token_version or 0) + 1

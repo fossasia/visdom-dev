@@ -1,9 +1,15 @@
 # Copyright 2017-present, The Visdom Authors
 import re
 
+import pytest
+from fastapi import HTTPException, Response
+
 from app import email as outbound
 from app import password_reset
 from app.models import PasswordReset, User
+from app.routers import auth
+from app.schemas import PasswordChange
+from app.security import verify_password
 
 AUTH = "/api/v1/auth"
 
@@ -79,3 +85,33 @@ def test_spend_all_leaves_other_accounts_links_alone(db_session, make_user):
     db_session.commit()
 
     assert password_reset.redeem(db_session, kept, "their-new-password") is not None
+
+
+def test_a_session_revoked_after_authentication_cannot_change_the_password(db_session, make_user):
+    account = make_user()
+    record = db_session.query(User).filter_by(email=account["email"]).one()
+    db_session.query(User).filter_by(id=record.id).update(
+        {User.token_version: User.token_version + 1}, synchronize_session=False,
+    )
+    body = PasswordChange(current_password=account["password"], new_password="a-better-password")
+    with pytest.raises(HTTPException) as refused:
+        auth.change_password(body, Response(), db_session, record)
+    assert refused.value.status_code == 401
+    db_session.refresh(record)
+    assert verify_password(account["password"], record.password_hash)
+
+
+def test_a_logout_just_after_a_password_change_revokes_the_new_session(client, db_session, make_user, monkeypatch):
+    account = make_user()
+    commit = db_session.commit
+
+    def commit_then_sign_out():
+        commit()
+        db_session.query(User).filter_by(email=account["email"]).update({User.token_version: User.token_version + 1})
+        commit()
+
+    monkeypatch.setattr(db_session, "commit", commit_then_sign_out)
+    changed = _change(client, account["headers"], account["password"], "a-better-password")
+    assert changed.status_code == 200
+    headers = {"Authorization": f"Bearer {changed.json()['access_token']}"}
+    assert client.get(f"{AUTH}/me", headers=headers).status_code == 401

@@ -10,10 +10,10 @@ import PasswordInput from './PasswordInput';
 import { formatJoined, formatLastSignIn, planName } from '../utils/profileDetails';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,30}$/;
-const MIN_PASSWORD = 6;
 
 const ProfileModal = ({ onClose }) => {
   const { user, setUser, setAccessToken } = useAuth();
+  const minPasswordLength = user?.has_staff_access ? 12 : 6;
   const [username, setUsername] = useState(user?.username || '');
   const [usernameAvailable, setUsernameAvailable] = useState(null);
   const [checkingUsername, setCheckingUsername] = useState(false);
@@ -79,8 +79,8 @@ const ProfileModal = ({ onClose }) => {
 
   const handleChangePassword = async (e) => {
     e.preventDefault();
-    if (newPassword.length < MIN_PASSWORD) {
-      toast.error(`Password should have at least ${MIN_PASSWORD} characters.`);
+    if (newPassword.length < minPasswordLength) {
+      toast.error(`Password should have at least ${minPasswordLength} characters.`);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -206,7 +206,7 @@ const ProfileModal = ({ onClose }) => {
             className="gc-input"
             required
             autoComplete="new-password"
-            placeholder={`At least ${MIN_PASSWORD} characters`}
+            placeholder={`At least ${minPasswordLength} characters`}
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
           />

@@ -1033,7 +1033,7 @@
 </script>
 <script>
   (() => {
-    const RENEW_EVERY = 10 * 60 * 1000;
+    const RENEW_EVERY = {{ staff_renew_interval_ms }};
     const send = window.fetch.bind(window);
     let renewedAt = 0;
     let pending = null;
@@ -1051,9 +1051,13 @@
       return pending;
     };
     const fresh = () => (Date.now() - renewedAt < RENEW_EVERY ? Promise.resolve(true) : renew());
-    const isAuthCall = (address) => new URL(address, window.location.href).pathname.startsWith("/api/v1/auth/");
+    const isStaffWrite = (method, address) => {
+      const url = new URL(address, window.location.href);
+      return !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) &&
+        url.origin === window.location.origin && !url.pathname.startsWith("/api/v1/auth/");
+    };
     const ended = () => window.apToast(
-      "Your session has ended. Sign in again in another tab, then save again. Nothing on this page was lost.",
+      "Could not confirm your session. Your edits are still here. Check your connection or sign in again in another tab, then retry.",
       "error",
     );
 
@@ -1065,10 +1069,16 @@
 
     document.addEventListener("submit", async (event) => {
       const form = event.target;
-      if (form.dataset.renewed || isAuthCall(form.action)) return;
+      const method = event.submitter?.getAttribute("formmethod") || form.method;
+      const action = event.submitter?.getAttribute("formaction") || form.action;
+      if (form.dataset.renewed || !isStaffWrite(method, action)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (!(await fresh())) {
+      if (form.dataset.renewing) return;
+      form.dataset.renewing = "yes";
+      const confirmed = await renew();
+      delete form.dataset.renewing;
+      if (!confirmed) {
         ended();
         return;
       }
@@ -1081,7 +1091,10 @@
     window.fetch = async (input, init = {}) => {
       const method = (init.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
       const address = input instanceof Request ? input.url : String(input);
-      if (method !== "GET" && !isAuthCall(address) && !(await fresh())) ended();
+      if (isStaffWrite(method, address) && !(await renew())) {
+        ended();
+        throw new Error("Could not confirm the staff session.");
+      }
       return send(input, init);
     };
   })();

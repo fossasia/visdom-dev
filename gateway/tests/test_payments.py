@@ -610,11 +610,78 @@ def test_an_account_whose_plan_stripe_already_ended_is_removed(client, make_user
     assert db_session.query(User).filter(User.email == user["email"]).first() is None
 
 
-def test_an_account_whose_plan_cannot_be_cancelled_is_kept(client, make_user, fake, db_session):
+def test_an_account_whose_plan_cannot_be_cancelled_is_kept(
+    client, make_user, make_workspace, fake, db_session, monkeypatch
+):
     user = make_user()
+    make_workspace(user)
     _paying(client, db_session, fake, user)
     fake.fail = True
+    user_id = _account(db_session, user).id
+    monkeypatch.setattr(account_deletion.activity, "evict_workspace", lambda *args: None)
+    account_deletion.trash(db_session, user_id, "staff")
     with pytest.raises(payments.PaymentsDown):
-        account_deletion.remove(db_session, _account(db_session, user), "test")
-    assert _account(db_session, user) is not None
+        account_deletion.remove(db_session, account_deletion.lock_trashed(db_session, user_id), "test")
+    assert _account(db_session, user).plot_removal_started_at is None
     assert db_session.get(Subscription, "sub_1").status == "active"
+    assert account_deletion.restore(db_session, user_id) == user["email"]
+
+
+@pytest.mark.parametrize("still_at_stripe", [True, False])
+def test_reconciling_an_ended_plan_keeps_the_trash_lock_until_restore_is_closed(
+    client, make_user, make_workspace, fake, db_session, monkeypatch, still_at_stripe
+):
+    from sqlalchemy import event
+
+    user = make_user()
+    workspace = make_workspace(user)
+    _paying(client, db_session, fake, user)
+    if still_at_stripe:
+        fake.subscriptions["sub_1"]["status"] = "canceled"
+    else:
+        del fake.subscriptions["sub_1"]
+
+    user_id = _account(db_session, user).id
+    monkeypatch.setattr(account_deletion.activity, "evict_workspace", lambda *args: None)
+    account_deletion.trash(db_session, user_id, "staff")
+    record = account_deletion.lock_trashed(db_session, user_id)
+    locked_transaction = db_session.get_transaction()
+    started = []
+
+    def first_commit(session):
+        assert session.get_transaction() is locked_transaction
+        started.append(record.plot_removal_started_at)
+
+    event.listen(db_session, "before_commit", first_commit, once=True)
+
+    def drop(workspace_id):
+        assert str(workspace_id) == workspace["id"]
+        assert started and started[0] is not None
+        assert db_session.get_transaction() is not None
+        return {"bytes": 0}
+
+    monkeypatch.setattr(account_deletion, "drop_workspace", drop)
+    assert account_deletion.remove(db_session, record, "staff")["workspaces_removed"] == [workspace["slug"]]
+
+
+def test_refused_file_removal_keeps_a_confirmed_cancellation(
+    client, make_user, make_workspace, fake, db_session, monkeypatch
+):
+    user = make_user()
+    make_workspace(user)
+    _paying(client, db_session, fake, user)
+    user_id = _account(db_session, user).id
+    monkeypatch.setattr(account_deletion.activity, "evict_workspace", lambda *args: None)
+    account_deletion.trash(db_session, user_id, "staff")
+
+    def keep_files(workspace_id):
+        raise account_deletion.FilesKept("workspace is offline")
+
+    monkeypatch.setattr(account_deletion, "drop_workspace", keep_files)
+    with pytest.raises(account_deletion.FilesKept):
+        account_deletion.remove(db_session, account_deletion.lock_trashed(db_session, user_id), "staff")
+    db_session.rollback()
+    assert db_session.get(Subscription, "sub_1").status == "canceled"
+    account = _account(db_session, user)
+    assert account.trashed_at is not None
+    assert account.tier == "free"

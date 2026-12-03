@@ -7,28 +7,44 @@
 import logging
 import uuid
 
+from sqlalchemy.orm import Session
+
 from app.models import AdminAction, AdminUser, User, utcnow
 
 STAFF_MIN_PASSWORD = 12
+STAFF_SESSION_COOKIE = "visdom_staff"
 
 
 def active_staff(db, user_id):
     return db.query(AdminUser).filter_by(user_id=user_id, is_active=True).one_or_none()
 
 
-def lock_user(db, user_id):
-    return db.query(User).filter_by(id=user_id).with_for_update().populate_existing().one_or_none()
+def lock_user(db: Session, user_id, *conditions, skip_locked=False) -> User | None:
+    """Lock and reload the account only if it still meets the caller's conditions."""
+    return (
+        db.query(User)
+        .filter(User.id == user_id, *conditions)
+        .with_for_update(skip_locked=skip_locked)
+        .populate_existing()
+        .one_or_none()
+    )
 
 
-def confirmed_user(db, user_id, email, lock=False):
+def lock_confirmed_user(db, user_id, email):
+    """Hold the dashboard account through the write that grants staff access."""
     try:
         key = uuid.UUID(str(user_id))
     except (TypeError, ValueError):
         return None
-    user = lock_user(db, key) if lock else db.get(User, key)
-    if user and user.email == email and user.is_active and not user.deletion_requested_at and not user.trashed_at:
-        return user
-    return None
+    return lock_user(
+        db,
+        key,
+        User.email == email,
+        User.is_active.is_(True),
+        User.deletion_requested_at.is_(None),
+        User.trashed_at.is_(None),
+        User.plot_removal_started_at.is_(None),
+    )
 
 
 def staff_password_too_short(db, user, password):

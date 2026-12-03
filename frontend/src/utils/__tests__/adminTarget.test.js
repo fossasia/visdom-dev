@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { isAdminTarget } from '../helpers';
+import { isAdminTarget, resolvePostAuthTarget } from '../helpers';
 
 describe('isAdminTarget', () => {
   it('recognises console pages with a query or fragment', () => {
@@ -16,5 +16,23 @@ describe('isAdminTarget', () => {
     expect(isAdminTarget('/administrator')).toBe(false);
     expect(isAdminTarget('/')).toBe(false);
     expect(isAdminTarget('/workspaces?next=/admin/')).toBe(false);
+  });
+});
+
+describe('resolvePostAuthTarget', () => {
+  it('keeps the fragment in an explicit target', () => {
+    expect(resolvePostAuthTarget({
+      search: '?next=%2Fadmin%3Fpage%3D2%23roles',
+      hash: '#other',
+      state: { from: '/' },
+    })).toBe('/admin?page=2#roles');
+  });
+
+  it('uses a local router destination when the query has no local target', () => {
+    expect(resolvePostAuthTarget({
+      search: '?next=https%3A%2F%2Fexample.org%2F',
+      state: { from: '/share/invite' },
+    })).toBe('/share/invite');
+    expect(resolvePostAuthTarget({ state: { from: 'https://example.org/' } })).toBe('/');
   });
 });
