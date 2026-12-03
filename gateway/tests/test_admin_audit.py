@@ -104,9 +104,14 @@ def test_update_without_a_previous_snapshot_is_forwarded_unchanged(monkeypatch):
 
 
 def test_get_actor_reads_the_configured_session_key():
-    request = _request(admin_id="staff-123", admin_email="staff@example.com")
+    backend = audit.StaffAuditBackend(SessionLocal, "admin_user", "admin_email")
+    request = _request(
+        admin_user="staff-123",
+        admin_id="wrong-staff",
+        admin_email="staff@example.com",
+    )
 
-    assert asyncio.run(_backend().get_actor(request)) == "staff-123"
+    assert asyncio.run(backend.get_actor(request)) == "staff-123"
 
 
 def test_build_row_attributes_actor_and_serialises_changes():
