@@ -6,11 +6,11 @@ import uuid
 import pytest
 from fastapi import FastAPI
 from sqlalchemy.orm import sessionmaker
+from staff_accounts import create_staff, use_session
 from starlette.testclient import TestClient
 
 from app.admin import panel
-from app.models import AdminUser, APIKey, Membership, User, Workspace, WorkspaceInvite, utcnow
-from app.security import get_password_hash
+from app.models import APIKey, Membership, User, Workspace, WorkspaceInvite, utcnow
 
 
 @pytest.fixture
@@ -32,26 +32,12 @@ def admin_client(db_session, monkeypatch):
     monkeypatch.setattr(panel, "engine", engine)
 
     staff_db = staff_sessions()
-    staff_db.add(
-        AdminUser(
-            id=uuid.uuid4(),
-            email="staff@example.com",
-            password_hash=get_password_hash("staffpassword"),
-            role="superadmin",
-            is_active=True,
-        )
-    )
-    staff_db.commit()
+    create_staff(staff_db, "staff@example.com", "superadmin")
 
     app = FastAPI()
     panel.mount_admin(app, secret_key="test-secret-for-the-admin-session")
     with TestClient(app) as client:
-        signed_in = client.post(
-            "/admin/login",
-            data={"username": "staff@example.com", "password": "staffpassword"},
-            follow_redirects=False,
-        )
-        assert signed_in.status_code in (302, 303), signed_in.text
+        use_session(client, staff_db, "staff@example.com")
         client.staff_db = staff_db
         client.headers["Origin"] = str(client.base_url).rstrip("/")
         yield client
@@ -507,17 +493,8 @@ def test_support_sees_the_leftovers_but_cannot_delete_them(admin_client):
 
     db = admin_client.staff_db
     link = _shared_link(db, _workspace(db, "support-view"), expired_days_ago=3)
-    db.add(
-        AdminUser(
-            id=uuid.uuid4(),
-            email="support@example.com",
-            password_hash=get_password_hash("supportpassword"),
-            role="support",
-            is_active=True,
-        )
-    )
-    db.commit()
-    admin_client.post("/admin/login", data={"username": "support@example.com", "password": "supportpassword"})
+    member = create_staff(db, "support@example.com", "support")
+    use_session(admin_client, db, member.email)
 
     page = admin_client.get("/admin/janitor?section=links").text
     assert "but not delete them" in page
@@ -803,20 +780,8 @@ def test_support_cannot_move_ticked_accounts(admin_client):
 
     db = admin_client.staff_db
     user = _account(db, email="support-cannot-pick@example.com")
-    db.add(
-        AdminUser(
-            id=uuid.uuid4(),
-            email="support-picks@example.com",
-            password_hash=get_password_hash("supportpassword"),
-            role="support",
-            is_active=True,
-        )
-    )
-    db.commit()
-    admin_client.post(
-        "/admin/login",
-        data={"username": "support-picks@example.com", "password": "supportpassword"},
-    )
+    member = create_staff(db, "support-picks@example.com", "support")
+    use_session(admin_client, db, member.email)
 
     assert _pick(admin_client, "pro", [user]).status_code == 403
     db.expire_all()
@@ -856,20 +821,8 @@ def test_support_cannot_reach_the_plan_moves_page(admin_client):
 
     db = admin_client.staff_db
     user = _account(db, email="support-cannot@example.com")
-    db.add(
-        AdminUser(
-            id=uuid.uuid4(),
-            email="support-moves@example.com",
-            password_hash=get_password_hash("supportpassword"),
-            role="support",
-            is_active=True,
-        )
-    )
-    db.commit()
-    admin_client.post(
-        "/admin/login",
-        data={"username": "support-moves@example.com", "password": "supportpassword"},
-    )
+    member = create_staff(db, "support-moves@example.com", "support")
+    use_session(admin_client, db, member.email)
 
     assert admin_client.get("/admin/plan-moves").status_code == 403
     refused = admin_client.post(
@@ -1874,42 +1827,14 @@ def test_only_a_superadmin_reaches_the_account_trash(admin_client, role):
 
     db = admin_client.staff_db
     user = _account(db, email="not-theirs-to-trash@example.com")
-    db.add(
-        AdminUser(
-            id=uuid.uuid4(),
-            email=f"{role}-trash@example.com",
-            password_hash=get_password_hash("their-staff-password"),
-            role=role,
-            is_active=True,
-        )
-    )
-    db.commit()
-    admin_client.post(
-        "/admin/login", data={"username": f"{role}-trash@example.com", "password": "their-staff-password"}
-    )
+    member = create_staff(db, f"{role}-trash@example.com", role)
+    use_session(admin_client, db, member.email)
 
     assert admin_client.get("/admin/account-trash").status_code == 403
     assert _trash_post(admin_client, "trash", [user]).status_code == 403
     assert "Account trash" not in admin_client.get("/admin/").text
     db.expire_all()
     assert db.get(User, user.id).trashed_at is None
-
-
-def _staff(db, email, role):
-    member = AdminUser(
-        id=uuid.uuid4(),
-        email=email,
-        password_hash=get_password_hash("their-staff-password"),
-        role=role,
-        is_active=True,
-    )
-    db.add(member)
-    db.commit()
-    return member
-
-
-def _sign_in(admin_client, email, password="their-staff-password"):
-    admin_client.post("/admin/login", data={"username": email, "password": password})
 
 
 def _grant(admin_client, group=(), single=()):
@@ -1921,10 +1846,10 @@ def _grant(admin_client, group=(), single=()):
 def test_trashing_and_deleting_are_granted_apart(admin_client):
 
     db = admin_client.staff_db
-    member = _staff(db, "trasher-admin@example.com", "admin")
+    member = create_staff(db, "trasher-admin@example.com", "admin")
     user = _account(db, email="half-granted@example.com")
     _grant(admin_client, single=[("trash_accounts", member)])
-    _sign_in(admin_client, "trasher-admin@example.com")
+    use_session(admin_client, db, member.email)
 
     assert "notice_kind=success" in _trash_post(admin_client, "trash", [user]).headers["location"]
     refused = _trash_post(admin_client, "delete", [user])

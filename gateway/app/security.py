@@ -10,6 +10,7 @@ Manages signing and decoding claims for short-lived access and long-lived refres
 """
 
 import datetime
+import secrets
 from typing import Any, Dict, Optional
 
 import jwt
@@ -24,6 +25,11 @@ def get_password_hash(password: str) -> str:
     password_bytes = password.encode('utf-8')
     hashed = hashpw(password_bytes, gensalt())
     return hashed.decode('utf-8')
+
+
+def unusable_password_hash() -> str:
+    """Give older console workers a valid hash for a password nobody holds."""
+    return get_password_hash(secrets.token_urlsafe(32))
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
