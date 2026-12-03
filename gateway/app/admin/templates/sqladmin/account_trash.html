@@ -66,8 +66,10 @@
   <h2 class="ap-trash-title">In the trash</h2>
   <p class="ap-explain">
     A trashed account cannot sign in and its API keys do not work, but nothing it owns has been
-    removed. Restoring puts it back as it was. The trash never empties itself: an account stays
-    here until someone deletes it for good.
+    removed. Open clients in its workspaces are asked to reconnect, including other members.
+    Restoring keeps an existing suspension and resumes the time left on any deletion
+    the holder requested. Older entries with no saved account status stay suspended on restore.
+    Accounts stay in the trash until staff act.
   </p>
 
   {% if trashed %}
@@ -99,7 +101,14 @@
           <tr>
             <td><input class="form-check-input m-0" type="checkbox" name="row_ids" value="{{ account.id }}"
               aria-label="Tick {{ account.email }}"></td>
-            <td>{{ account.email }}</td>
+            <td>
+              {{ account.email }}
+              {% if account.deletion_due %}
+              <div>Already due for deletion on restore</div>
+              {% elif account.deletion_pending %}
+              <div>Deletion grace period resumes on restore</div>
+              {% endif %}
+            </td>
             <td>{{ account.when }} UTC</td>
             <td>{{ account.by }}</td>
             <td>

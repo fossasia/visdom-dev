@@ -24,6 +24,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from app import payments
+from app.admin import activity
 from app.admin.activity import FilesKept, drop_workspace
 from app.database import SessionLocal
 from app.models import AdminAction, Membership, User, Workspace, WorkspaceInvite, utcnow
@@ -92,23 +93,50 @@ def delete_after(user: User) -> datetime.datetime | None:
     return requested + datetime.timedelta(days=GRACE_DAYS)
 
 
-def request(db: Session, user: User) -> datetime.datetime:
+def lock_user(db: Session, user_id, *conditions, skip_locked=False) -> User | None:
+    """Lock and reload the account only if it still meets the caller's conditions."""
+    return (
+        db.query(User)
+        .filter(User.id == user_id, *conditions)
+        .with_for_update(skip_locked=skip_locked)
+        .populate_existing()
+        .one_or_none()
+    )
+
+
+def request(db: Session, user: User) -> datetime.datetime | None:
     """Start the waiting period and close every session the account has.
 
     Nothing is removed here, except that a paid plan is told not to renew, so
     the waiting period never brings another charge. The caller has already
-    checked ``standing``.
+    checked ``standing``. A session revoked since that check cannot start deletion.
     """
-    payments.stop_renewing(db, user)
+    user = lock_user(
+        db,
+        user.id,
+        User.token_version == user.token_version,
+        User.is_active.is_(True),
+        User.trashed_at.is_(None),
+        User.deletion_requested_at.is_(None),
+    )
+    if user is None:
+        return None
+    try:
+        payments.stop_renewing(db, user)
+    except (payments.PaymentsDown, payments.PaymentsOff):
+        # Keep any renewals the provider stopped before the failure.
+        db.commit()
+        raise
     user.deletion_requested_at = utcnow()
     user.token_version = (user.token_version or 0) + 1
+    deadline = delete_after(user)
     db.commit()
-    return delete_after(user)
+    return deadline
 
 
 def final(user: User, now: datetime.datetime | None = None) -> bool:
     deadline = delete_after(user)
-    return deadline is not None and deadline <= (now or utcnow())
+    return deadline is not None and deadline <= (_aware(now) or utcnow())
 
 
 def cancel(user: User) -> bool:
@@ -119,14 +147,14 @@ def cancel(user: User) -> bool:
     return True
 
 
-def due_ids(db: Session, now: datetime.datetime | None = None) -> list:
+def _due(now):
+    """Eligibility shared by the sweep and its locked recheck."""
     cutoff = (now or utcnow()) - datetime.timedelta(days=GRACE_DAYS)
-    return [
-        row[0]
-        for row in db.query(User.id)
-        .filter(User.deletion_requested_at.isnot(None), User.deletion_requested_at <= cutoff)
-        .all()
-    ]
+    return User.trashed_at.is_(None), User.deletion_requested_at <= cutoff
+
+
+def due_ids(db: Session, now: datetime.datetime | None = None) -> list:
+    return [row[0] for row in db.query(User.id).filter(*_due(now)).all()]
 
 
 def _heir(db: Session, workspace_id, user_id):
@@ -149,27 +177,17 @@ def erase(db: Session, user_id, now: datetime.datetime | None = None) -> dict | 
     A refusal ends the transaction, so the row is not held while the remaining
     accounts are worked through.
     """
-    cutoff = (now or utcnow()) - datetime.timedelta(days=GRACE_DAYS)
-    user = (
-        db.query(User)
-        .filter(
-            User.id == user_id,
-            User.deletion_requested_at.isnot(None),
-            User.deletion_requested_at <= cutoff,
-        )
-        .with_for_update(skip_locked=True)
-        .first()
-    )
+    user = lock_user(db, user_id, *_due(now), skip_locked=True)
     if user is None:
         return None
     try:
         return remove(db, user, f"asked for by the account holder {GRACE_DAYS} days earlier")
     except StillNeeded as exc:
-        logging.warning("account %s is due for deletion but still runs %s", user.id, exc)
+        logging.warning("account %s is due for deletion but still runs %s", user_id, exc)
     except FilesKept as exc:
-        logging.warning("account %s is due for deletion but kept: %s", user.id, exc)
+        logging.warning("account %s is due for deletion but kept: %s", user_id, exc)
     except (payments.PaymentsDown, payments.PaymentsOff) as exc:
-        logging.warning("account %s is due for deletion but its plan is still paid: %s", user.id, exc)
+        logging.warning("account %s is due for deletion but its plan is still paid: %s", user_id, exc)
     db.commit()
     return None
 
@@ -192,11 +210,17 @@ def remove(db: Session, user: User, reason: str, staff_id=None, staff_email=None
     if state["blockers"]:
         raise StillNeeded(", ".join(ws.slug for ws, _ in state["blockers"]))
 
-    payments.end_now(db, user)
-
     freed = 0
-    for workspace in state["leaving_with"]:
-        freed += drop_workspace(workspace.id)["bytes"]
+    try:
+        payments.end_now(db, user)
+        for workspace in state["leaving_with"]:
+            freed += drop_workspace(workspace.id)["bytes"]
+    except (FilesKept, payments.PaymentsDown, payments.PaymentsOff):
+        # Keep cancellations already confirmed. No workspace rows have been changed yet.
+        db.flush()
+        payments.settle_tier(db, user)
+        db.commit()
+        raise
 
     removed = []
     for workspace in state["leaving_with"]:
@@ -237,32 +261,49 @@ def remove(db: Session, user: User, reason: str, staff_id=None, staff_email=None
     return {"user_id": row_id, "workspaces_removed": removed}
 
 
-def trash(db: Session, user: User, by: str | None) -> bool:
-    """Put an account in the trash. Returns whether it was not there already.
+def trash(db: Session, user_id, by: str | None) -> str | None:
+    """Put an account in the trash and return its email if it was moved.
 
     Nothing is removed. The account can no longer sign in, its sessions are
     closed and its API keys stop working, until someone restores it. Unlike a
     deletion the holder asked for, signing in does not undo this.
     """
-    if user.trashed_at is not None:
-        return False
+    user = lock_user(db, user_id, User.trashed_at.is_(None))
+    if user is None:
+        return None
+    email = user.email
     user.trashed_at = utcnow()
     user.trashed_by = by
+    user.active_before_trash = user.is_active
     user.is_active = False
     user.token_version = (user.token_version or 0) + 1
     db.commit()
-    return True
+    activity.evict_account_access(db, user_id)
+    return email
 
 
-def restore(db: Session, user: User) -> bool:
-    """Take an account out of the trash, as it was. Returns whether it was there."""
-    if user.trashed_at is None:
-        return False
+def lock_trashed(db: Session, user_id) -> User | None:
+    """Confirm the account is still in the trash and hold it until commit."""
+    return lock_user(db, user_id, User.trashed_at.isnot(None))
+
+
+def restore(db: Session, user_id) -> str | None:
+    """Restore the previous active status and resume any self-deletion grace period."""
+    user = lock_trashed(db, user_id)
+    if user is None:
+        return None
+    email = user.email
+    requested = _aware(user.deletion_requested_at)
+    if requested is not None:
+        paused_at = max(requested, _aware(user.trashed_at))
+        user.deletion_requested_at = requested + (utcnow() - paused_at)
     user.trashed_at = None
     user.trashed_by = None
-    user.is_active = True
+    # Older trash entries have no record of whether the account was suspended.
+    user.is_active = user.active_before_trash is True
+    user.active_before_trash = None
     db.commit()
-    return True
+    return email
 
 
 def erase_due(db: Session, now: datetime.datetime | None = None) -> int:

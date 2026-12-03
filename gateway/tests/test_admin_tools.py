@@ -53,6 +53,7 @@ def admin_client(db_session, monkeypatch):
         )
         assert signed_in.status_code in (302, 303), signed_in.text
         client.staff_db = staff_db
+        client.headers["Origin"] = str(client.base_url).rstrip("/")
         yield client
     staff_db.close()
 
@@ -113,6 +114,25 @@ def test_a_workspace_whose_instance_reports_no_counters_says_so(admin_client, mo
     assert "not reported" in detail.text
 
 
+@pytest.mark.parametrize(
+    ("metrics", "last_write", "size"),
+    [({"last_active_at": None}, "never", "unknown"), ({"bytes": 0}, "unknown", "0 B")],
+)
+def test_workspace_details_distinguish_missing_metrics_from_reported_ones(
+    admin_client, monkeypatch, metrics, last_write, size
+):
+    db = admin_client.staff_db
+    workspace = _workspace(db, "metrics-lab")
+    db.commit()
+    _instances_answer(monkeypatch, {str(workspace.id): {"workspace_id": str(workspace.id), **metrics}})
+
+    page = admin_client.get(f"/admin/workspace/details/{workspace.id}")
+    assert page.status_code == 200
+    cells = " ".join(page.text.split())
+    assert f"<td>Last write</td> <td>{last_write}</td>" in cells
+    assert f"<td>On disk</td> <td>{size}</td>" in cells
+
+
 def test_a_workspace_no_instance_mentions_has_never_been_written_to(
     admin_client, monkeypatch
 ):
@@ -169,12 +189,14 @@ def _account(db, email="locked-out@example.com", password="their-own-password"):
 
 
 def _user_form(user, **extra):
+    """Build the editable fields SQLAdmin posts when saving an account."""
     form = {"id": str(user.id), "is_active": "true", "tier": user.tier or "free"}
     form.update(extra)
     return form
 
 
 def _key(db, owner, name, *, age_days=5, used_days_ago=None):
+    """Set creation and use dates independently so tests can cover each inactivity rule."""
     import datetime
 
 
@@ -214,6 +236,7 @@ def test_the_cleanup_page_links_to_the_unused_keys_page(admin_client):
     cleanup = admin_client.get("/admin/janitor").text
     assert 'href="?section=keys"' in cleanup
     assert "Revoke forgotten" not in cleanup
+    assert "accounts scheduled for deletion" in cleanup
 
     keys = admin_client.get("/admin/janitor?section=keys").text
     assert "forgotten" in keys
@@ -247,6 +270,7 @@ def test_revoking_one_unused_key_switches_it_off_and_records_it(admin_client):
 
 def test_revoke_all_switches_off_every_unused_key_and_nothing_else(admin_client):
 
+    """Keep both recently used keys and new keys still waiting for their first use."""
     db = admin_client.staff_db
     owner = _owner(db)
     stale = [_key(db, owner, f"stale-{n}") for n in range(3)]
@@ -260,6 +284,30 @@ def test_revoke_all_switches_off_every_unused_key_and_nothing_else(admin_client)
     assert all(db.get(APIKey, key.id).is_active is False for key in stale)
     assert db.get(APIKey, in_use.id).is_active is True
     assert db.get(APIKey, brand_new.id).is_active is True
+
+
+def test_manual_revocation_and_its_audit_run_off_the_event_loop(admin_client, monkeypatch):
+    import asyncio
+
+    db = admin_client.staff_db
+    key = _key(db, _owner(db), "unused")
+    db.commit()
+    calls = []
+
+    def check_thread(operation):
+        def checked(*args):
+            with pytest.raises(RuntimeError, match="no running event loop"):
+                asyncio.get_running_loop()
+            calls.append(operation.__name__)
+            return operation(*args)
+
+        return checked
+
+    monkeypatch.setattr(panel.activity, "evict_key_access", check_thread(panel.activity.evict_key_access))
+    monkeypatch.setattr(panel, "_record_action", check_thread(panel._record_action))
+    response = admin_client.post(KEYS_PAGE, data={"revoke_one": str(key.id)}, follow_redirects=False)
+    assert "Revoked+1+unused+key" in response.headers["location"]
+    assert calls == ["evict_key_access", "_record_action"]
 
 
 def test_a_key_that_is_in_use_cannot_be_revoked_from_the_cleanup_page(admin_client):
@@ -321,11 +369,18 @@ def _invite(db, workspace, email):
     return invite
 
 
+def _answered_invite(db, workspace, status="pending_acceptance"):
+    """Leave a redundant invite for a recipient who already has the corresponding membership."""
+    recipient = _owner(db)
+    db.add(Membership(user_id=recipient.id, workspace_id=workspace.id, status=status))
+    return _invite(db, workspace, recipient.email)
+
+
 def test_each_leftover_list_links_to_a_page_of_its_own(admin_client):
     db = admin_client.staff_db
     workspace = _workspace(db, "left-behind")
     _shared_link(db, workspace, expired_days_ago=3, email="gone@example.com")
-    _invite(db, workspace, _owner(db).email)
+    _answered_invite(db, workspace)
     db.commit()
 
     cleanup = admin_client.get("/admin/janitor").text
@@ -392,28 +447,34 @@ def test_a_link_still_in_date_cannot_be_deleted_from_the_cleanup_page(admin_clie
     assert db.get(SharedLink, live.id) is not None
 
 
-def test_delete_all_removes_only_invites_to_people_who_signed_up(admin_client):
-
+def test_delete_all_preserves_invites_until_signup_has_created_the_membership(admin_client):
     db = admin_client.staff_db
     workspace = _workspace(db, "invites-here")
-    answered = [_invite(db, workspace, _owner(db).email) for _ in range(2)]
+    answered = [_answered_invite(db, workspace, status) for status in ("active", "pending_acceptance")]
+    registering = _owner(db)
+    converting = _invite(db, workspace, registering.email)
+    elsewhere = _workspace(db, "other-workspace")
+    db.add(Membership(user_id=registering.id, workspace_id=elsewhere.id, status="active"))
     pending = _invite(db, workspace, "not-yet@example.com")
     db.commit()
-    answered_ids, pending_id = [invite.id for invite in answered], pending.id
+    answered_ids = [invite.id for invite in answered]
+    pending_ids = [pending.id, converting.id]
 
+    page = admin_client.get("/admin/janitor?section=invites").text
+    assert registering.email not in page
     done = admin_client.post(
         "/admin/janitor?section=invites", data={"intent": "delete_all"}, follow_redirects=False
     )
     assert "Deleted+2+invites" in done.headers["location"]
     db.expire_all()
     assert all(db.get(WorkspaceInvite, invite_id) is None for invite_id in answered_ids)
-    assert db.get(WorkspaceInvite, pending_id) is not None
+    assert all(db.get(WorkspaceInvite, invite_id) is not None for invite_id in pending_ids)
 
 
 def test_deleting_with_nothing_selected_deletes_nothing(admin_client):
 
     db = admin_client.staff_db
-    invite = _invite(db, _workspace(db, "unselected"), _owner(db).email)
+    invite = _answered_invite(db, _workspace(db, "unselected"))
     db.commit()
 
     done = admin_client.post(
@@ -452,7 +513,37 @@ def test_support_sees_the_leftovers_but_cannot_delete_them(admin_client):
     assert db.get(SharedLink, link.id) is not None
 
 
+@pytest.mark.parametrize(
+    ("path", "headers"),
+    [
+        ("/admin/janitor", {}),
+        ("/admin/janitor?section=keys", {"Origin": "http://other.testserver", "Referer": "http://testserver/"}),
+        ("/admin/janitor?section=links", {"Origin": "null"}),
+        ("/admin/janitor?section=invites", {"Referer": "http://other.testserver/admin/janitor"}),
+        ("/admin/account-trash", {}),
+        ("/admin/plan-moves", {"Origin": "http://other.testserver"}),
+    ],
+)
+def test_staff_forms_require_the_panels_origin(admin_client, path, headers):
+    del admin_client.headers["Origin"]
+    response = admin_client.post(path, data={}, headers=headers)
+    assert response.status_code == 403
+
+
+def test_cleanup_form_accepts_its_own_referer_when_origin_is_absent(admin_client):
+    del admin_client.headers["Origin"]
+    response = admin_client.post(
+        "/admin/janitor?section=keys",
+        data={"intent": "revoke"},
+        headers={"Referer": "http://testserver/admin/janitor?section=keys"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "Select+at+least+one+key" in response.headers["location"]
+
+
 def test_moving_a_whole_plan_moves_every_account_on_it(admin_client):
+    """Verify both the saved tiers and the source plan recorded in the audit trail."""
     from app.models import AdminAction
 
     db = admin_client.staff_db
@@ -488,11 +579,60 @@ def test_moving_to_the_same_plan_changes_nothing(admin_client):
 
 
 def _pick(admin_client, to_plan, accounts, query=""):
+    """Submit the same list of account IDs sent by the checkboxes on Plan moves."""
     form = {"intent": "move_picked", "to_plan": to_plan, "row_ids": [str(a.id) for a in accounts]}
     return admin_client.post(f"/admin/plan-moves{query}", data=form, follow_redirects=False)
 
 
+@pytest.mark.parametrize("picked", [False, True], ids=["whole-plan", "ticked"])
+@pytest.mark.parametrize("has_mover", [False, True], ids=["all-subscribed", "mixed"])
+def test_bulk_plan_moves_skip_accounts_with_live_subscriptions(admin_client, picked, has_mover):
+    from urllib.parse import parse_qs, urlsplit
+
+    from app.models import AdminAction, Subscription
+
+    db = admin_client.staff_db
+    managed = []
+    for status in ("active", "trialing", "past_due"):
+        user = _account(db, email=f"{status}@example.com")
+        user.tier = "pro"
+        managed.append(user)
+        db.add(Subscription(id=f"sub_{status}", user_id=user.id, status=status, plan_id="pro"))
+    if picked:
+        # A previous manual edit can leave the local tier different from the subscription.
+        managed[0].tier = "free"
+    before = {user.id: user.tier for user in managed}
+    accounts = managed.copy()
+    if has_mover:
+        ended = _account(db, email="ended@example.com")
+        ended.tier = "pro"
+        db.add(Subscription(id="sub_ended", user_id=ended.id, status="canceled", plan_id="pro"))
+        accounts.append(ended)
+    db.commit()
+
+    if picked:
+        response = _pick(admin_client, "free", accounts)
+    else:
+        response = admin_client.post(
+            "/admin/plan-moves", data={"from_plan": "pro", "to_plan": "free"}, follow_redirects=False
+        )
+    notice = parse_qs(urlsplit(response.headers["location"]).query)
+    assert notice["notice_kind"] == ["success" if has_mover else "info"]
+    assert "Skipped 3 accounts" in notice["notice"][0]
+    assert "Stripe" in notice["notice"][0]
+    db.expire_all()
+    assert {user.id: user.tier for user in managed} == before
+    changes = db.query(AdminAction).filter_by(model="User").all()
+    if has_mover:
+        assert "Moved 1 account" in notice["notice"][0]
+        assert ended.tier == "free"
+        assert [change.row_id for change in changes] == [str(ended.id)]
+    else:
+        assert changes == []
+
+
 def test_ticked_accounts_move_together_whatever_plan_they_were_on(admin_client):
+    """Count accounts already on the destination separately from actual moves."""
     from app.models import AdminAction
 
     db = admin_client.staff_db
@@ -520,6 +660,7 @@ def test_ticked_accounts_move_together_whatever_plan_they_were_on(admin_client):
 
 
 def test_the_account_list_can_be_searched_and_filtered_by_plan(admin_client):
+    """Check case-insensitive account search, the plan filter, and the empty result."""
     db = admin_client.staff_db
     _account(db, email="alpha.search@example.com")
     paid = _account(db, email="beta.search@example.com")
@@ -694,6 +835,7 @@ def _limit_boxes(limits):
 
 
 def _plan_form(plan_id="team", limits=None, **extra):
+    """Supply all of the plan editor fields, including a box for each limit."""
     form = {
         "id": plan_id,
         "name": "Team",
@@ -706,6 +848,26 @@ def _plan_form(plan_id="team", limits=None, **extra):
     form.update(_limit_boxes(TEAM_LIMITS if limits is None else limits))
     form.update(extra)
     return form
+
+
+@pytest.mark.parametrize("tier", ["free", "pro"])
+def test_only_the_default_plan_is_protected_from_archiving(admin_client, tier):
+    from app.models import Plan
+
+    response = admin_client.post(
+        f"/admin/plan/edit/{tier}",
+        data=_plan_form("different-id", archived_at="2026-01-01 12:00:00"),
+        follow_redirects=False,
+    )
+    db = admin_client.staff_db
+    db.expire_all()
+    if tier == "free":
+        assert response.status_code == 400
+        assert "default plan" in response.text.lower()
+        assert db.get(Plan, tier).archived_at is None
+    else:
+        assert response.status_code in (302, 303), response.text
+        assert db.get(Plan, tier).archived_at is not None
 
 
 def test_a_superadmin_can_add_a_plan(admin_client):
@@ -721,6 +883,7 @@ def test_a_superadmin_can_add_a_plan(admin_client):
 
 
 def test_features_are_typed_one_to_a_line(admin_client):
+    """Feature text must round-trip through the editor as separate lines."""
     from app.models import Plan
 
     typed = "5 workspaces\n\n  Priority support  \r\nShared links\n"
@@ -770,6 +933,7 @@ def test_a_limit_that_is_not_a_whole_number_is_refused(admin_client, typed):
 
 
 def test_the_plan_form_shows_a_box_for_each_limit(admin_client):
+    """An unlimited ceiling must render as an empty input when the editor opens."""
     from app import billing
 
     page = admin_client.get("/admin/plan/edit/free").text
@@ -876,7 +1040,59 @@ def test_the_usage_page_renders_for_staff(admin_client):
     assert "This month, all workspaces" in page.text
 
 
+def test_the_usage_reports_share_a_session_on_a_worker_thread(admin_client, monkeypatch):
+    from threading import get_ident
+
+    from sqlalchemy.orm import Session
+
+    from app.admin import usage_view
+
+    class TrackedSession(Session):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.opened_on = get_ident()
+
+        def close(self):
+            self.closed_on = get_ident()
+            super().close()
+
+    calls = []
+
+    def track(report):
+        def run(db):
+            calls.append((db, get_ident()))
+            return report(db)
+
+        return run
+
+    bind = admin_client.staff_db.get_bind()
+    monkeypatch.setattr(panel, "SessionLocal", sessionmaker(bind=bind, class_=TrackedSession))
+    monkeypatch.setattr(usage_view, "usage_report", track(usage_view.usage_report))
+    monkeypatch.setattr(usage_view, "server_report", track(usage_view.server_report))
+    assert admin_client.get("/admin/usage").status_code == 200
+
+    (workspace_db, worker), (server_db, server_thread) = calls
+    assert worker != admin_client.portal.call(get_ident)
+    assert workspace_db is server_db
+    assert workspace_db.opened_on == worker == server_thread == workspace_db.closed_on
+
+
+def test_the_usage_page_renders_if_database_size_cannot_be_read(admin_client, monkeypatch):
+    db = admin_client.staff_db
+    workspace = _workspace(db, "usage-still-visible")
+    db.commit()
+    # SQLite cannot execute PostgreSQL's size query.
+    monkeypatch.setattr(db.get_bind().dialect, "name", "postgresql")
+
+    page = admin_client.get("/admin/usage")
+    assert page.status_code == 200
+    assert workspace.slug in page.text
+    cells = " ".join(page.text.split())
+    assert '>n/a</div> <div class="ap-usage-label">Database size' in cells
+
+
 def test_the_usage_page_lists_what_each_workspace_used(admin_client):
+    """Display monthly work and storage together, with the busiest workspace first."""
     import datetime
 
     from app.models import WorkspaceUsageHour
@@ -945,7 +1161,33 @@ def test_a_full_disk_is_reported_as_a_share():
     assert format_minutes(95) == "1h 35m"
 
 
+def test_reserved_disk_blocks_are_neither_used_nor_available(monkeypatch, db_session):
+    from types import SimpleNamespace
+
+    from app.admin import server_stats, usage_view
+
+    stat = SimpleNamespace(f_blocks=100, f_bfree=40, f_bavail=20, f_frsize=1024)
+    monkeypatch.setattr(server_stats.os, "statvfs", lambda path: stat)
+
+    disk = usage_view.server_report(db_session)["disk"]
+    assert disk == {"total": "100 KB", "used": "60.0 KB", "free": "20.0 KB", "share": 75}
+
+
+def test_the_disk_tile_shows_no_percentage_if_all_blocks_are_reserved(admin_client, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.admin import server_stats
+
+    stat = SimpleNamespace(f_blocks=10, f_bfree=10, f_bavail=0, f_frsize=1024)
+    monkeypatch.setattr(server_stats.os, "statvfs", lambda path: stat)
+    page = admin_client.get("/admin/usage")
+    cells = " ".join(page.text.split())
+    assert '>n/a</div> <div class="ap-usage-label">Disk' in cells
+    assert "0 B free of 10.0 KB" in cells
+
+
 def _nav(page_html):
+    """Extract each sidebar link and its selected state from the rendered page."""
     import re
 
     return {
@@ -961,6 +1203,7 @@ KEYS_PAGE = "/admin/janitor?section=keys"
 
 
 def _sent_to(monkeypatch, fail_for=()):
+    """Record outgoing notices and allow individual deliveries to fail."""
     from app.admin import panel as admin_panel
 
     sent = []
@@ -989,6 +1232,7 @@ def test_the_keys_page_says_where_each_key_stands(admin_client):
 
 
 def test_cleanup_stays_selected_on_the_keys_page(admin_client):
+    """Following the keys link should keep the parent Cleanup menu selected."""
     nav = _nav(admin_client.get(KEYS_PAGE).text)
     assert [name for name, (_href, on) in nav.items() if on] == ["Cleanup"]
 
@@ -1027,6 +1271,7 @@ def test_revoke_with_nothing_selected_revokes_nothing(admin_client):
 
 def test_revoking_the_selected_keys_leaves_the_rest(admin_client):
 
+    """Post the checkbox selection and read back all three key states."""
     db = admin_client.staff_db
     owner = _owner(db)
     a, b, c = (_key(db, owner, name) for name in ("a", "b", "c"))
@@ -1054,6 +1299,7 @@ def test_notifying_is_refused_while_email_is_not_set_up(admin_client, monkeypatc
 
 
 def test_each_owner_gets_one_email_listing_all_their_keys(admin_client, monkeypatch):
+    """The keys named in one email must share the notice deadline recorded for that owner."""
     import datetime
 
 
@@ -1079,6 +1325,34 @@ def test_each_owner_gets_one_email_listing_all_their_keys(admin_client, monkeypa
     days = (deadline - datetime.datetime.now(datetime.timezone.utc)).days
     assert marked.owner_notified_at is not None
     assert 29 <= days <= 30
+
+
+def test_bulk_notifications_skip_current_notices_and_handle_missing_creation_dates(admin_client, monkeypatch):
+    from datetime import timedelta
+
+    db = admin_client.staff_db
+    owner = _owner(db)
+    told = _key(db, owner, "already-warned")
+    stale = _key(db, owner, "needs-another-notice", used_days_ago=100)
+    now = utcnow()
+    told.owner_notified_at, told.revoke_after = now - timedelta(days=3), now + timedelta(days=27)
+    stale.owner_notified_at, stale.revoke_after = now - timedelta(days=140), now - timedelta(days=110)
+    db.flush()
+    stale.created_at = None
+    db.commit()
+    previous_notice = told.owner_notified_at, told.revoke_after
+    sent = _sent_to(monkeypatch)
+
+    form = {"intent": "notify", "key_ids": [str(told.id), str(stale.id)]}
+    first = admin_client.post(KEYS_PAGE, data=form, follow_redirects=False)
+    second = admin_client.post(KEYS_PAGE, data=form, follow_redirects=False)
+    assert "Told+the+owners+of+1+key" in first.headers["location"]
+    assert "No+unused+keys+needed+a+new+notice" in second.headers["location"]
+    assert len(sent) == 1
+    assert "needs-another-notice (creation date unknown)" in sent[0][2]
+    assert "already-warned" not in sent[0][2]
+    db.expire_all()
+    assert (told.owner_notified_at, told.revoke_after) == previous_notice
 
 
 def test_a_key_is_only_marked_once_its_owners_email_went_out(admin_client, monkeypatch):
@@ -1120,6 +1394,7 @@ def test_only_keys_past_their_notice_are_revoked_as_due(admin_client):
 
 
 def test_keys_past_their_notice_are_switched_off_without_anyone_pressing_a_button(admin_client):
+    """Only overdue notices produce a revocation entry attributed to the scheduled job."""
     import datetime
 
     from app.admin import janitor
@@ -1164,6 +1439,108 @@ def test_with_nothing_due_the_automatic_revoke_does_nothing(admin_client):
     assert db.query(AdminAction).filter(AdminAction.model == "APIKey").count() == 0
 
 
+@pytest.mark.parametrize(("intent", "field"), [
+    ("revoke_all", "last_used_at"),
+    ("revoke_due", "revoke_after"),
+    ("automatic", "revoke_after"),
+])
+def test_revocation_checks_key_state_when_the_update_runs(admin_client, intent, field):
+    """A new use or a renewed deadline committed before the update must win."""
+    from datetime import timedelta
+
+    from sqlalchemy import event, update
+
+    from app.admin import janitor
+    from app.models import AdminAction
+
+    db = admin_client.staff_db
+    owner = _owner(db)
+    changed, overdue = _key(db, owner, "changed"), _key(db, owner, "overdue")
+    now = utcnow()
+    for key in (changed, overdue):
+        key.owner_notified_at, key.revoke_after = now - timedelta(days=31), now - timedelta(days=1)
+    db.commit()
+    changed_id, overdue_id = changed.id, overdue.id
+    refreshed = False
+
+    def refresh_before_write(connection, statement, *args):
+        nonlocal refreshed
+        if not refreshed and getattr(statement, "is_update", False) and statement.table.name == APIKey.__tablename__:
+            refreshed = True
+            moment = now if field == "last_used_at" else now + timedelta(days=30)
+            connection.execute(update(APIKey).where(APIKey.id == changed_id).values({field: moment}))
+
+    engine = db.get_bind().engine
+    event.listen(engine, "before_execute", refresh_before_write)
+    try:
+        if intent == "automatic":
+            assert janitor.revoke_due_keys(db) == [(str(overdue_id), "overdue")]
+        else:
+            response = admin_client.post(KEYS_PAGE, data={"intent": intent}, follow_redirects=False)
+            assert "Revoked+1+unused+key" in response.headers["location"]
+    finally:
+        event.remove(engine, "before_execute", refresh_before_write)
+
+    assert refreshed
+    db.expire_all()
+    assert db.get(APIKey, changed_id).is_active is True
+    assert db.get(APIKey, overdue_id).is_active is False
+    assert db.query(AdminAction).filter_by(row_id=str(changed_id)).count() == 0
+    assert db.query(AdminAction).filter_by(row_id=str(overdue_id)).count() == 1
+
+
+def test_an_automatic_audit_failure_leaves_the_key_active(admin_client):
+    from datetime import timedelta
+
+    from sqlalchemy import event
+
+    from app.admin import janitor
+    from app.models import AdminAction
+
+    db = admin_client.staff_db
+    key = _key(db, _owner(db), "overdue")
+    now = utcnow()
+    key.owner_notified_at, key.revoke_after = now - timedelta(days=31), now - timedelta(days=1)
+    db.commit()
+    key_id = key.id
+
+    def fail_audit_insert(mapper, connection, target):
+        raise RuntimeError("audit write failed")
+
+    event.listen(AdminAction, "before_insert", fail_audit_insert)
+    try:
+        with pytest.raises(RuntimeError, match="audit write failed"):
+            janitor.revoke_due_keys(db)
+    finally:
+        event.remove(AdminAction, "before_insert", fail_audit_insert)
+    db.rollback()
+    assert db.get(APIKey, key_id).is_active is True
+    assert db.query(AdminAction).filter_by(row_id=str(key_id)).count() == 0
+
+
+def test_reactivating_a_key_clears_its_old_notice(admin_client):
+    from datetime import timedelta
+
+    from app.admin import janitor
+
+    db = admin_client.staff_db
+    key = _key(db, _owner(db), "restored")
+    now = utcnow()
+    key.is_active = False
+    key.owner_notified_at, key.revoke_after = now - timedelta(days=31), now - timedelta(days=1)
+    db.commit()
+
+    saved = admin_client.post(
+        f"/admin/api-key/edit/{key.id}", data={"is_active": "y"}, follow_redirects=False,
+    )
+    assert saved.status_code in (302, 303), saved.text
+    db.refresh(key)
+    assert key.is_active is True
+    assert key.owner_notified_at is None
+    assert key.revoke_after is None
+    assert janitor.revoke_due_keys(db) == []
+
+
 def test_using_a_key_after_its_notice_cancels_the_notice():
     import datetime
     import types
@@ -1181,11 +1558,13 @@ def test_using_a_key_after_its_notice_cancels_the_notice():
 
 
 def _trash_post(admin_client, intent, accounts, query=""):
+    """Submit the selected accounts through the staff trash form."""
     form = {"intent": intent, "row_ids": [str(a.id) for a in accounts]}
     return admin_client.post(f"/admin/account-trash{query}", data=form, follow_redirects=False)
 
 
 def test_trashing_locks_an_account_out_and_deletes_nothing(admin_client):
+    """A trash action must invalidate sessions while retaining workspace data and its audit record."""
     from app.models import AdminAction, Workspace
 
     db = admin_client.staff_db
@@ -1215,6 +1594,7 @@ def test_trashing_locks_an_account_out_and_deletes_nothing(admin_client):
 
 def test_restoring_puts_an_account_back(admin_client):
 
+    """Restoring an active account removes its trash metadata and restores access."""
     db = admin_client.staff_db
     user = _account(db, email="back-again@example.com")
     _trash_post(admin_client, "trash", [user])
@@ -1227,6 +1607,21 @@ def test_restoring_puts_an_account_back(admin_client):
     assert back.trashed_at is None and back.trashed_by is None
     assert back.is_active is True
     assert "The trash is empty." in admin_client.get("/admin/account-trash").text
+
+
+def test_the_trash_list_marks_accounts_that_will_be_due_on_restore(admin_client):
+    import datetime
+
+    from app import account_deletion
+
+    db = admin_client.staff_db
+    user = _account(db, email="pending-when-trashed@example.com")
+    user.deletion_requested_at = utcnow() - datetime.timedelta(days=account_deletion.GRACE_DAYS + 1)
+    db.commit()
+    _trash_post(admin_client, "trash", [user])
+
+    page = admin_client.get("/admin/account-trash").text
+    assert "Already due for deletion on restore" in page
 
 
 def test_an_account_can_only_be_deleted_from_the_trash(admin_client):
@@ -1301,6 +1696,30 @@ def test_a_trashed_account_cannot_be_switched_back_on_from_its_form(admin_client
     assert db.get(User, user.id).is_active is False
 
 
+def test_a_user_edit_in_progress_rechecks_whether_the_account_was_trashed(admin_client):
+    import asyncio
+
+    from sqlalchemy.orm import Session
+    from starlette.exceptions import HTTPException
+    from starlette.requests import Request
+
+    db = admin_client.staff_db
+    user = _account(db, email="trashed-during-edit@example.com")
+    user.is_active = False
+    db.commit()
+    request = Request({"type": "http", "session": {panel.ROLE_KEY: "superadmin"}})
+
+    with Session(db.get_bind()) as editor:
+        editing = editor.get(User, user.id)
+        assert editing.trashed_at is None
+        _trash_post(admin_client, "trash", [user])
+        with pytest.raises(HTTPException) as refused:
+            asyncio.run(panel.UserAdmin().on_model_change({"is_active": True}, editing, False, request))
+        assert refused.value.status_code == 400
+    db.expire_all()
+    assert db.get(User, user.id).is_active is False
+
+
 def test_the_trash_list_can_be_searched(admin_client):
     db = admin_client.staff_db
     _account(db, email="needle.trash@example.com")
@@ -1355,6 +1774,7 @@ def _sign_in(admin_client, email, password="their-staff-password"):
 
 
 def _grant(admin_client, group=(), single=()):
+    """Submit role-wide and per-staff grants through the permissions form."""
     form = {"group": list(group), "single": [f"{permission}|{member.id}" for permission, member in single]}
     return admin_client.post("/admin/permissions", data=form, follow_redirects=False)
 
@@ -1372,4 +1792,3 @@ def test_trashing_and_deleting_are_granted_apart(admin_client):
     assert "notice_kind=error" in refused.headers["location"]
     db.expire_all()
     assert db.get(User, user.id) is not None
-

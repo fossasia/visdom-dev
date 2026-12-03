@@ -69,12 +69,14 @@ def _plain(value) -> str:
 
 
 def _limits(value) -> str:
+    """Display an absent ceiling as unlimited in the audit trail."""
     if not isinstance(value, dict):
         return _plain(value)
     return ", ".join(f"{k.replace('_', ' ')} {'unlimited' if v is None else v}" for k, v in value.items())
 
 
 def _others(changes: dict, done: set, was: dict) -> str:
+    """Describe the changed fields that the opening sentence did not cover."""
     parts = []
     for field, value in changes.items():
         if field in done or field in _HIDDEN:
@@ -121,6 +123,12 @@ def sentence(action, model, changes, subject) -> str:
             return lead + "."
         lead = f"Deleted {kind} {subject}"
         if changes.get("deleted_from"):
+            if key in ("workspaceinvite", "sharedlink") and changes.get("workspace"):
+                recipient = changes.get("email" if key == "workspaceinvite" else "issued_to")
+                lead = f"Deleted {kind}"
+                if recipient:
+                    lead += f" for {recipient}"
+                lead += f" in workspace {changes['workspace']}"
             lead += f" from the {changes['deleted_from']} page"
         return lead + "."
     elif key == "user":

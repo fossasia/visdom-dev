@@ -102,6 +102,20 @@ CASES = [
         "vision",
         "Deleted shared link vision from the cleanup page.",
     ),
+    (
+        "delete",
+        "SharedLink",
+        {"workspace": "vision", "issued_to": "anyone", "deleted_from": "cleanup"},
+        "old-link-id",
+        "Deleted shared link for anyone in workspace vision from the cleanup page.",
+    ),
+    (
+        "delete",
+        "WorkspaceInvite",
+        {"workspace": "vision", "email": "member@example.org", "deleted_from": "cleanup"},
+        "old-invite-id",
+        "Deleted invite for member@example.org in workspace vision from the cleanup page.",
+    ),
 ]
 
 
@@ -114,7 +128,7 @@ def test_each_kind_of_change_reads_as_a_sentence(action, model, changes, subject
 def test_no_sentence_shows_raw_values(action, model, changes, subject, expected):
     line = wording.sentence(action, model, changes, subject)
     for mark in ("{", "}", "_", "True", "False", "None"):
-        assert mark not in line.replace(subject, "").replace("bypass_limits", "")
+        assert mark not in line.replace(subject, "")
 
 
 def test_an_unknown_kind_of_change_still_reads(admin=None):

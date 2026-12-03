@@ -83,7 +83,7 @@
        "%s%%" % server.memory.share if server.memory else "n/a",
        "%s of %s" % (server.memory.used, server.memory.total) if server.memory else "not reported here"),
       ("Disk", server.disk.share if server.disk else none,
-       "%s%%" % server.disk.share if server.disk else "n/a",
+       "%s%%" % server.disk.share if server.disk and server.disk.share is not none else "n/a",
        "%s free of %s" % (server.disk.free, server.disk.total) if server.disk else "not reported here"),
     ] %}
     {% for name, share, value, detail in tiles %}

@@ -33,10 +33,12 @@ class Leftover:
     delete: Callable
 
     def count(self, n: int) -> str:
+        """Use the same singular and plural labels as the cleanup table."""
         return f"{n} {self.singular if n == 1 else self.plural}"
 
 
 def _link_cells(link):
+    """Show the recorded recipient even after the link has expired."""
     summary = janitor.link_summary(link)
     return [summary["workspace"], summary["issued_to"], link.role or "member", summary["expired"]]
 
@@ -47,6 +49,7 @@ def _link_label(link):
 
 
 def _invite_cells(invite):
+    """Format the original send date when an older invite has one."""
     summary = janitor.invite_summary(invite)
     sent = invite.created_at.date().isoformat() if invite.created_at else ""
     return [summary["email"], summary["workspace"], invite.role or "member", sent]
@@ -91,6 +94,7 @@ SECTIONS = {
 
 
 def rows(db, leftover: Leftover):
+    """Evaluate the section query and give each table row its form ID and confirmation label."""
     return [
         {"id": str(row.id), "cells": leftover.cells(row), "label": leftover.label(row)}
         for row in leftover.find(db)

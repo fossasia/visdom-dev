@@ -7,18 +7,21 @@
 """
 Finds the leftovers a running deployment accumulates.
 
-None of these are errors on their own, and none are deleted here. They are the
-rows that stop matching reality over time: a workspace nobody belongs to, a key
-issued and never used, an invite to someone who has since signed up. Left alone
-they are what turns into a manual cleanup against the live database, which has
-already happened once here with 268 orphaned workspace directories.
+None of these are errors on their own. They are the rows that stop matching
+reality over time: a workspace nobody belongs to, a key issued and never used,
+an invite to someone who has since signed up. Left alone they are what turns
+into a manual cleanup against the live database, which has already happened
+once here with 268 orphaned workspace directories.
 """
 
 import datetime
+import uuid
 
+from sqlalchemy import and_, or_, update
 from sqlalchemy.orm import joinedload
 
 from app import account_deletion
+from app.admin import activity
 from app.models import (
     AdminAction,
     APIKey,
@@ -33,6 +36,7 @@ from app.models import (
 STALE_KEY_DAYS = 90
 
 NOTICE_DAYS = 30
+AUTOMATIC = "automatic"
 
 
 def _aware(moment):
@@ -63,29 +67,73 @@ def empty_workspaces(db):
     )
 
 
-def unused_keys(db):
-    """Keys that have never been used, or not for a long time.
+def _unused_at(now):
+    """Match the same unused keys in both the page query and the revocation write."""
+    return and_(
+        APIKey.is_active.is_(True),
+        or_(
+            and_(APIKey.last_used_at.is_(None), APIKey.created_at < now - datetime.timedelta(days=1)),
+            APIKey.last_used_at < now - datetime.timedelta(days=STALE_KEY_DAYS),
+        ),
+    )
 
-    A key is a live credential, so one nobody is using is only risk. Keys made
-    in the last day are skipped, since a new key not yet used is normal.
-    """
-    cutoff = utcnow() - datetime.timedelta(days=STALE_KEY_DAYS)
-    fresh = utcnow() - datetime.timedelta(days=1)
+
+def unused_keys(db):
+    """List active keys past the inactivity cutoff or never used after their first day."""
     rows = (
         db.query(APIKey)
         .options(joinedload(APIKey.owner))
-        .filter(APIKey.is_active.is_(True))
+        .filter(_unused_at(utcnow()))
+        .populate_existing()
         .all()
     )
-    stale = []
-    for key in rows:
-        created, used = _aware(key.created_at), _aware(key.last_used_at)
-        if used is None:
-            if created is not None and created < fresh:
-                stale.append((key, "never used"))
-        elif used < cutoff:
-            stale.append((key, f"last used {used.date()}"))
-    return stale
+    return [
+        (key, f"last used {key.last_used_at.date()}" if key.last_used_at else "never used")
+        for key in rows
+    ]
+
+
+def _selected_key_ids(key_ids):
+    """Return the valid UUIDs in a form selection."""
+    selected = set()
+    for key_id in key_ids:
+        try:
+            selected.add(uuid.UUID(str(key_id)))
+        except ValueError:
+            continue
+    return selected
+
+
+def _revoke_keys(db, conditions, *, automatic=False):
+    """Return only keys that still matched the conditions at the time of the write."""
+    statement = (
+        update(APIKey)
+        .where(*conditions)
+        .values(is_active=False)
+        .returning(APIKey.id, APIKey.name)
+        .execution_options(synchronize_session=False)
+    )
+    try:
+        revoked = [(str(key_id), name) for key_id, name in db.execute(statement)]
+        if not revoked:
+            return []
+        if automatic:
+            db.add_all(
+                AdminAction(
+                    admin_email=AUTOMATIC,
+                    action="update",
+                    model="APIKey",
+                    row_id=key_id,
+                    changes={"is_active": False, "revoked_from": "notice period ended"},
+                )
+                for key_id, _name in revoked
+            )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    activity.evict_key_access(db, [key_id for key_id, _name in revoked])
+    return revoked
 
 
 def revoke_unused_keys(db, key_ids=None):
@@ -96,16 +144,18 @@ def revoke_unused_keys(db, key_ids=None):
     is no longer unused and is left alone. Revoking only clears the active
     flag, so a key switched off by mistake can be switched back on.
     """
-    wanted = None if key_ids is None else {str(key_id) for key_id in key_ids}
-    revoked = []
-    for key, _why in unused_keys(db):
-        if wanted is not None and str(key.id) not in wanted:
-            continue
-        key.is_active = False
-        revoked.append((str(key.id), key.name))
-    if revoked:
-        db.commit()
-    return revoked
+    conditions = [_unused_at(utcnow())]
+    if key_ids is not None:
+        conditions.append(APIKey.id.in_(_selected_key_ids(key_ids)))
+    return _revoke_keys(db, conditions)
+
+
+def _current_notice():
+    """Match keys that still have the notice their owner last received."""
+    return and_(
+        APIKey.owner_notified_at.is_not(None),
+        or_(APIKey.last_used_at.is_(None), APIKey.last_used_at < APIKey.owner_notified_at),
+    )
 
 
 def notice_is_current(key):
@@ -134,6 +184,7 @@ def key_standing(key, now=None):
 
 
 def is_due(key, now=None):
+    """Whether this key's current notice has reached its deadline."""
     now = now or utcnow()
     deadline = _aware(key.revoke_after)
     return notice_is_current(key) and deadline is not None and deadline <= now
@@ -141,14 +192,18 @@ def is_due(key, now=None):
 
 def notice_email(owner_email, keys, deadline):
     """The warning an owner gets: which keys, and the date they go."""
-    lines = "\n".join(f"  - {key.name} (created {key.created_at:%Y-%m-%d})" for key in keys)
+    lines = []
+    for key in keys:
+        created = f"created {key.created_at:%Y-%m-%d}" if key.created_at else "creation date unknown"
+        lines.append(f"  - {key.name} ({created})")
+    listed = "\n".join(lines)
     when = f"{deadline:%-d %B %Y}"
     return (
         f"Your unused Visdom API keys will be switched off on {when}",
         (
             "Hello,\n\n"
             "These API keys on your Visdom account have not been used in a while:\n\n"
-            f"{lines}\n\n"
+            f"{listed}\n\n"
             f"To keep accounts tidy and safe we plan to switch them off on {when}. "
             "If you still need one, using it before then keeps it active. "
             "If you do not, there is nothing you need to do.\n\n"
@@ -162,63 +217,46 @@ def notify_owners(db, key_ids, send):
 
     A key is only marked as warned once its owner's message went out, so a
     failure to send can never lead to a key being revoked without warning.
-    Returns the keys warned and the owners who could not be reached.
+    Lock one owner's keys at a time so duplicate requests see the saved notice
+    without making other owners' keys wait for that email.
     """
-    wanted = {str(key_id) for key_id in key_ids}
-    by_owner = {}
-    for key, _why in unused_keys(db):
-        if str(key.id) in wanted and key.owner is not None:
-            by_owner.setdefault(key.owner.email, []).append(key)
-
-    now = utcnow()
-    deadline = now + datetime.timedelta(days=NOTICE_DAYS)
+    candidates = db.query(APIKey).filter(
+        _unused_at(utcnow()), ~_current_notice(), APIKey.id.in_(_selected_key_ids(key_ids)),
+    )
+    owners = candidates.with_entities(APIKey.user_id).distinct().all()
     warned, unreachable = [], []
-    for owner_email, keys in by_owner.items():
+    for (owner_id,) in owners:
+        keys = (
+            candidates.filter(APIKey.user_id == owner_id)
+            .options(joinedload(APIKey.owner, innerjoin=True))
+            .order_by(APIKey.id)
+            .with_for_update(of=APIKey)
+            .populate_existing()
+            .all()
+        )
+        if not keys:
+            continue
+        owner_email = keys[0].owner.email
+        now = utcnow()
+        deadline = now + datetime.timedelta(days=NOTICE_DAYS)
         subject, body = notice_email(owner_email, keys, deadline)
         if not send(owner_email, subject, body):
             unreachable.append(owner_email)
+            db.rollback()
             continue
         for key in keys:
             key.owner_notified_at = now
             key.revoke_after = deadline
             warned.append((str(key.id), key.name))
-    if warned:
         db.commit()
     return warned, unreachable
 
 
-def due_key_ids(db):
+def revoke_due_keys(db, *, automatic=True):
+    """Switch off keys whose current notice has expired. Staff actions have their own audit trail."""
     now = utcnow()
-    return [str(key.id) for key, _why in unused_keys(db) if is_due(key, now)]
-
-
-AUTOMATIC = "automatic"
-
-
-def revoke_due_keys(db):
-    """Switch off the keys whose owners were warned and whose date has passed.
-
-    The warning named the date, so this is keeping to it rather than deciding
-    anything new. A key used since its warning is no longer due and is left
-    alone. Each one is recorded in the audit trail, with nobody's name on it.
-    """
-    due = due_key_ids(db)
-    if not due:
-        return []
-    revoked = revoke_unused_keys(db, due)
-    for key_id, _name in revoked:
-        db.add(
-            AdminAction(
-                admin_email=AUTOMATIC,
-                action="update",
-                model="APIKey",
-                row_id=key_id,
-                changes={"is_active": False, "revoked_from": "notice period ended"},
-            )
-        )
-    if revoked:
-        db.commit()
-    return revoked
+    conditions = (_unused_at(now), _current_notice(), APIKey.revoke_after <= now)
+    return _revoke_keys(db, conditions, automatic=automatic)
 
 
 def expired_links(db):
@@ -235,26 +273,28 @@ def expired_links(db):
 
 
 def answered_invites(db):
-    """Email invites whose recipient has since registered.
-
-    Registering converts pending invites into memberships, so one left behind
-    means the two paths disagreed, and the person is now holding an invite they
-    can never accept.
-    """
+    """Email invites whose recipient already has a membership for that invitation."""
     return (
         db.query(WorkspaceInvite)
         .options(joinedload(WorkspaceInvite.workspace))
         .join(User, User.email == WorkspaceInvite.email)
+        .join(
+            Membership,
+            and_(Membership.user_id == User.id, Membership.workspace_id == WorkspaceInvite.workspace_id),
+        )
+        .filter(Membership.status.in_(("pending_acceptance", "active")))
         .order_by(WorkspaceInvite.created_at)
         .all()
     )
 
 
 def _slug(row):
+    """Name the row's workspace even when its record is missing."""
     return row.workspace.slug if row.workspace else "unknown"
 
 
 def link_summary(link):
+    """Describe an expired link for staff and its deletion audit entry."""
     return {
         "workspace": _slug(link),
         "issued_to": link.invite_email or "anyone",
@@ -263,10 +303,12 @@ def link_summary(link):
 
 
 def invite_summary(invite):
+    """Identify the invite recipient and workspace after the row is gone."""
     return {"workspace": _slug(invite), "email": invite.email}
 
 
 def _delete_listed(db, rows, ids, describe):
+    """Delete the listed selection and return the details staff will see in the audit trail."""
     wanted = None if ids is None else {str(row_id) for row_id in ids}
     removed = []
     for row in rows:
@@ -288,7 +330,7 @@ def delete_expired_links(db, link_ids=None):
 
 
 def delete_answered_invites(db, invite_ids=None):
-    """Delete invites whose recipient has since signed up, as above."""
+    """Remove selected email invites after their recipient has a matching membership."""
     return _delete_listed(db, answered_invites(db), invite_ids, invite_summary)
 
 
@@ -296,7 +338,7 @@ def leaving_accounts(db):
     """Accounts that asked to be deleted, soonest first."""
     return (
         db.query(User)
-        .filter(User.deletion_requested_at.isnot(None))
+        .filter(User.deletion_requested_at.isnot(None), User.trashed_at.is_(None))
         .order_by(User.deletion_requested_at)
         .all()
     )
@@ -347,7 +389,7 @@ def findings(db):
         },
         {
             "title": "Invites to people who already signed up",
-            "note": "Registering should have turned these into memberships.",
+            "note": "These recipients already have a membership in the invited workspace.",
             "rows": [f"{invite.email} for {_slug(invite)}" for invite in answered_invites(db)],
             "manage": {"section": "invites", "label": "Manage these invites"},
         },

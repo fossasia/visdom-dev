@@ -22,6 +22,7 @@ import os
 
 
 def _memory():
+    """Read total and used memory from the kernel's available-memory estimate."""
     try:
         values = {}
         with open("/proc/meminfo") as handle:
@@ -37,15 +38,20 @@ def _memory():
 
 
 def _disk(path="/"):
+    """Return filesystem capacity, allocated bytes, and space available to the gateway."""
     try:
         stat = os.statvfs(path)
     except OSError:
         return None
-    total = stat.f_blocks * stat.f_frsize
-    return {"total": total, "used": total - stat.f_bavail * stat.f_frsize}
+    return {
+        "total": stat.f_blocks * stat.f_frsize,
+        "used": (stat.f_blocks - stat.f_bfree) * stat.f_frsize,
+        "free": stat.f_bavail * stat.f_frsize,
+    }
 
 
 def _load():
+    """Read the one-minute load average when the host provides it."""
     try:
         return os.getloadavg()[0]
     except (OSError, AttributeError):
@@ -53,6 +59,7 @@ def _load():
 
 
 def _uptime():
+    """Read seconds since the host booted from Linux procfs."""
     try:
         with open("/proc/uptime") as handle:
             return float(handle.read().split()[0])
@@ -61,6 +68,7 @@ def _uptime():
 
 
 def snapshot() -> dict:
+    """Collect the host readings for the staff usage page."""
     return {
         "cpus": os.cpu_count() or 1,
         "load": _load(),

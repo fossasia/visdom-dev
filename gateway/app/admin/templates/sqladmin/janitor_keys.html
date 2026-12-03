@@ -22,8 +22,9 @@
 <div class="col-12">
   <p class="ap-explain">
     Notifying an owner emails them the keys in question and the date they will be switched off,
-    {{ notice_days }} days from now. Using a key before then keeps it. Revoking switches a key off
-    at once; it can be switched back on from API keys.
+    {{ notice_days }} days from now. Using a key before then keeps it. Revoking a key asks open
+    clients in its workspaces to reconnect, including other members. Staff can switch the key
+    back on from API keys.
   </p>
 
   {% if not email_ready %}

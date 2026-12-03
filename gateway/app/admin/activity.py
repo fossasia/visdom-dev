@@ -27,9 +27,13 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
+
+from sqlalchemy import and_, or_
 
 from app.config import settings
 from app.internal_signing import signed_headers
+from app.models import APIKey, APIKeyWorkspace, Membership, Workspace
 
 _SERVER_PATTERN = re.compile(r"server\s+([^\s;]+)")
 
@@ -335,6 +339,40 @@ def activity_per_instance(timeout: float | None = None) -> list[tuple]:
 def activity_by_workspace(timeout: float | None = None) -> dict[str, dict]:
     """Live viewer/writer counts keyed by workspace id, across all instances."""
     return activity_snapshot(timeout)["workspaces"]
+
+
+def evict_account_access(db, user_id) -> None:
+    """Make open clients in the account's workspaces authenticate again."""
+    slugs = (
+        db.query(Workspace.slug)
+        .join(Membership, Membership.workspace_id == Workspace.id)
+        .filter(Membership.user_id == user_id, Membership.status == "active")
+        .all()
+    )
+    for (slug,) in slugs:
+        evict_workspace(slug, "workspace access changed")
+
+
+def evict_key_access(db, key_ids) -> None:
+    """Forget cached access and close sockets only in workspaces covered by these keys."""
+    slugs = (
+        db.query(Workspace.slug)
+        .join(Membership, Membership.workspace_id == Workspace.id)
+        .join(APIKey, APIKey.user_id == Membership.user_id)
+        .outerjoin(
+            APIKeyWorkspace,
+            and_(APIKeyWorkspace.api_key_id == APIKey.id, APIKeyWorkspace.workspace_id == Workspace.id),
+        )
+        .filter(
+            APIKey.id.in_([uuid.UUID(str(key_id)) for key_id in key_ids]),
+            Membership.status == "active",
+            or_(APIKey.scope == "org", APIKeyWorkspace.api_key_id.isnot(None)),
+        )
+        .distinct()
+        .all()
+    )
+    for (slug,) in slugs:
+        evict_workspace(slug, "workspace access changed")
 
 
 def evict_workspace(slug: str, reason: str | None = None, timeout: float | None = None) -> int:

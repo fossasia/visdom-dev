@@ -41,6 +41,7 @@ from app.models import (
     Membership,
     Plan,
     SharedLink,
+    Subscription,
     User,
     Workspace,
     WorkspaceInvite,
@@ -119,6 +120,15 @@ class StaffAuth(AuthenticationBackend):
         finally:
             db.close()
         return True
+
+
+def _same_origin(request: Request) -> bool:
+    """Accept staff form submissions from the origin that served the panel."""
+    expected = f"{request.url.scheme}://{request.url.netloc}"
+    origin = request.headers.get("origin")
+    if origin is not None:
+        return origin == expected
+    return request.headers.get("referer", "").startswith(expected + "/")
 
 
 class RoleScopedView(ModelView):
@@ -305,6 +315,11 @@ class UserAdmin(ChangeableView, model=User):
         chosen = submitted if submitted.strip() else ""
         if not chosen:
             data.pop("password_hash", None)
+        if not is_created:
+            # A staff trash or restore may have committed after this form loaded.
+            current = await asyncio.to_thread(account_deletion.lock_user, object_session(model), model.id)
+            if current is None:
+                raise HTTPException(status_code=404, detail="This account no longer exists.")
         if model.trashed_at is not None and data.get("is_active"):
             raise HTTPException(
                 status_code=400,
@@ -362,6 +377,8 @@ def _workspace_last_active(model, name):
     """Render how long ago the workspace was last written to."""
     snapshot = activity.known_snapshot()
     entry = snapshot["workspaces"].get(str(model.id))
+    if entry is not None and "last_active_at" not in entry:
+        return "unknown"
     last = entry.get("last_active_at") if entry else None
     if not last:
         return "never" if snapshot["answered"] else "unknown"
@@ -462,15 +479,11 @@ def _link_lines(model, name):
 
 
 def _workspace_size(model, name):
-    """Render how much disk a workspace is using.
-
-    Worth showing because nothing limits it. Image plots are base64 and orders
-    of magnitude heavier than line plots, so one account can fill the volume
-    without doing anything obviously wrong, and this is the only place that
-    would show it before the disk filled.
-    """
+    """Show the workspace's stored bytes when an instance reports its size."""
     snapshot = activity.known_snapshot()
     entry = snapshot["workspaces"].get(str(model.id))
+    if entry is not None and "bytes" not in entry:
+        return "unknown"
     size = entry.get("bytes") if entry else None
     if size is None:
         return "nothing yet" if snapshot["answered"] else "unknown"
@@ -806,6 +819,13 @@ class APIKeyAdmin(ChangeableView, model=APIKey):
     column_sortable_list = [APIKey.created_at, APIKey.last_used_at]
     form_columns = [APIKey.is_active]
 
+    async def on_model_change(self, data: dict, model, is_created: bool, request: Request) -> None:
+        """Clear the previous notice when staff reactivate a key."""
+        await super().on_model_change(data, model, is_created, request)
+        if not model.is_active and data.get("is_active"):
+            model.owner_notified_at = None
+            model.revoke_after = None
+
 
 class WorkspaceInviteAdmin(RoleScopedView, model=WorkspaceInvite):
     name = "Invite"
@@ -848,12 +868,14 @@ def _other_active_superadmins(db, admin):
 
 
 def _plan_standing(model, _attr):
+    """Show whether the billing catalog lists or accepts this plan."""
     if model.archived_at is not None:
         return "archived"
     return "public" if model.is_public else "hidden"
 
 
 def _plan_limits(model, _attr):
+    """Summarize workspace, member, and key limits for the plan list."""
     limits = model.limits or {}
 
     def one(key, singular, plural):
@@ -1004,11 +1026,16 @@ class PlanAdmin(RoleScopedView, model=Plan):
             allowed = roles.editable_fields(role, self.model.__name__)
             if not allowed:
                 raise HTTPException(status_code=403, detail="Your role cannot change plans.")
+            plan_id = model.id
             data.pop("id", None)
             for key in list(data):
                 if key not in allowed:
                     data.pop(key)
 
+        if plan_id == billing.DEFAULT_TIER and data.get("archived_at") is not None:
+            raise HTTPException(
+                status_code=400, detail="The default plan is assigned to new accounts and cannot be archived."
+            )
         if not (data.get("name") or "").strip() and (is_created or "name" in data):
             raise HTTPException(status_code=400, detail="A plan needs a name.")
         try:
@@ -1202,6 +1229,7 @@ class PlanMovesView(BaseView):
 
     @staticmethod
     def _allowed(request: Request) -> bool:
+        """Apply the same tier-edit permission used by the individual account form."""
         return "tier" in roles.editable_fields(request.session.get(ROLE_KEY), "User")
 
     @expose("/plan-moves", methods=["GET", "POST"])
@@ -1219,11 +1247,10 @@ class PlanMovesView(BaseView):
         on_plan = (request.query_params.get("plan") or "").strip()
 
         if request.method == "POST":
+            if not _same_origin(request):
+                return Response("Forbidden", status_code=403)
             form = await request.form()
-            if form.get("intent") == "move_picked":
-                kind, message = self._move_picked(request, form)
-            else:
-                kind, message = await self._move(request)
+            kind, message = await asyncio.to_thread(self._move, request, form)
             kept = {key: value for key, value in (("q", search), ("plan", on_plan)) if value}
             query = urlencode({**kept, "notice": message, "notice_kind": kind})
             return RedirectResponse(request.url.replace(query=query), status_code=303)
@@ -1280,93 +1307,76 @@ class PlanMovesView(BaseView):
             },
         )
 
-    def _move_picked(self, request: Request, form):
-        """Put the ticked accounts onto one plan, whatever plans they were on.
-
-        Checked against the same rule as every other plan change, and recorded
-        per account, because the trail is read by asking what happened to one.
-        """
+    def _move(self, request: Request, form):
+        """Move selected accounts or a whole plan, skipping tiers managed by Stripe."""
         if not self._allowed(request):
             return "error", "Your role cannot change plans."
 
         target = str(form.get("to_plan") or "").strip()
-        picked = []
-        for raw in form.getlist("row_ids"):
-            try:
-                picked.append(uuid.UUID(str(raw)))
-            except ValueError:
-                continue
-        if not picked:
-            return "info", "No account was ticked, so nothing was moved."
-        if not target:
-            return "error", "Choose the plan to move the ticked accounts to."
+        if form.get("intent") == "move_picked":
+            picked = []
+            for raw in form.getlist("row_ids"):
+                try:
+                    picked.append(uuid.UUID(str(raw)))
+                except ValueError:
+                    continue
+            if not picked:
+                return "info", "No account was ticked, so nothing was moved."
+            if not target:
+                return "error", "Choose the plan to move the ticked accounts to."
+            source = None
+            selection = User.id.in_(picked)
+        else:
+            source = str(form.get("from_plan") or "").strip()
+            if not source or not target:
+                return "error", "Choose the plan to move from and the plan to move to."
+            if source == target:
+                return "info", "Those are the same plan, so nothing was moved."
+            selection = User.tier == source
 
-        db = SessionLocal()
-        try:
+        with SessionLocal() as db:
             if not billing.assignable(db, target):
                 return "error", f"{target} is archived or does not exist, so nobody can be put on it."
-            accounts = db.query(User).filter(User.id.in_(picked)).all()
-            moved = [(str(user.id), user.tier) for user in accounts if user.tier != target]
-            for user in accounts:
-                user.tier = target
+            live = User.subscriptions.any(Subscription.status.in_(payments.LIVE))
+            accounts = (
+                db.query(User, live)
+                .filter(selection)
+                .order_by(User.id)
+                .with_for_update(of=User)
+                .all()
+            )
+            if not accounts:
+                return "info", f"No account is on {source}." if source else "No ticked account was found."
+            moved = []
+            staying = skipped = 0
+            for user, subscribed in accounts:
+                if subscribed:
+                    skipped += 1
+                elif user.tier == target:
+                    staying += 1
+                else:
+                    moved.append((str(user.id), user.tier))
+                    user.tier = target
             db.commit()
-            staying = len(accounts) - len(moved)
-        finally:
-            db.close()
 
-        for user_id, source in moved:
+        for user_id, previous in moved:
             _record_action(
                 request, "update", "User", user_id,
-                {"tier": target, "moved_from": source, "moved_in_bulk": True},
+                {"tier": target, "moved_from": previous, "moved_in_bulk": True},
             )
-        if not moved:
+        if staying and not moved and not skipped:
             return "info", f"Every ticked account was already on {target}."
         count = len(moved)
-        message = f"Moved {count} account{'' if count == 1 else 's'} to {target}."
+        origin = f" from {source}" if source else ""
+        message = f"Moved {count} account{'' if count == 1 else 's'}{origin} to {target}."
         if staying:
             message += f" {staying} {'was' if staying == 1 else 'were'} already on it."
-        return "success", message
-
-    async def _move(self, request: Request):
-        """Put every account on one plan onto another.
-
-        The target is checked against the same rule the user form uses, so a
-        plan nobody may be assigned to cannot be reached from here either. The
-        move is recorded per account rather than as one entry, because the trail
-        is read by asking what happened to an account.
-        """
-        if not self._allowed(request):
-            return "error", "Your role cannot change plans."
-
-        form = await request.form()
-        source = str(form.get("from_plan") or "").strip()
-        target = str(form.get("to_plan") or "").strip()
-        if not source or not target:
-            return "error", "Choose the plan to move from and the plan to move to."
-        if source == target:
-            return "info", "Those are the same plan, so nothing was moved."
-
-        db = SessionLocal()
-        try:
-            if not billing.assignable(db, target):
-                return "error", f"{target} is archived or does not exist, so nobody can be put on it."
-            accounts = db.query(User).filter(User.tier == source).all()
-            if not accounts:
-                return "info", f"No account is on {source}."
-            moved = [(str(user.id), user.email) for user in accounts]
-            for user in accounts:
-                user.tier = target
-            db.commit()
-        finally:
-            db.close()
-
-        for user_id, _email in moved:
-            _record_action(
-                request, "update", "User", user_id,
-                {"tier": target, "moved_from": source, "moved_in_bulk": True},
+        if skipped:
+            message += (
+                f" Skipped {skipped} account{'' if skipped == 1 else 's'} with a live Stripe subscription."
+                " Account owners can change these plans in Manage billing."
             )
-        count = len(moved)
-        return "success", f"Moved {count} account{'' if count == 1 else 's'} from {source} to {target}."
+        return ("success" if moved else "info"), message
 
 
 class AccountTrashView(BaseView):
@@ -1399,13 +1409,16 @@ class AccountTrashView(BaseView):
 
     @expose("/account-trash", methods=["GET", "POST"])
     async def account_trash(self, request: Request):
+        """List accounts and apply staff actions without holding the event loop."""
         if not self._allowed(request):
             return Response("Forbidden", status_code=403)
 
         search = (request.query_params.get("q") or "").strip()
         if request.method == "POST":
+            if not _same_origin(request):
+                return Response("Forbidden", status_code=403)
             form = await request.form()
-            kind, message = self._act(request, form)
+            kind, message = await asyncio.to_thread(self._act, request, form)
             kept = {"q": search} if search else {}
             query = urlencode({**kept, "notice": message, "notice_kind": kind})
             return RedirectResponse(request.url.replace(query=query), status_code=303)
@@ -1442,6 +1455,8 @@ class AccountTrashView(BaseView):
                         "email": user.email,
                         "when": user.trashed_at.strftime("%Y-%m-%d %H:%M"),
                         "by": user.trashed_by or "unknown",
+                        "deletion_pending": user.deletion_requested_at is not None,
+                        "deletion_due": account_deletion.final(user, user.trashed_at),
                         "goes_with": [ws.slug for ws in state["leaving_with"]],
                         "blocked_by": [ws.slug for ws, _ in state["blockers"]],
                     }
@@ -1471,6 +1486,7 @@ class AccountTrashView(BaseView):
                 continue
         if not picked:
             return "info", "No account was ticked, so nothing was changed."
+        picked = list(dict.fromkeys(picked))
         if intent in ("trash", "restore"):
             if not permissions.has(request, permissions.TRASH_ACCOUNTS):
                 return "error", "You have not been given permission to trash or restore accounts."
@@ -1486,13 +1502,15 @@ class AccountTrashView(BaseView):
         return f"{count} account{'' if count == 1 else 's'}"
 
     def _trash(self, request: Request, picked):
+        """Move each selected account once and audit the rows that changed."""
         staff = request.session.get(EMAIL_KEY)
         db = SessionLocal()
         try:
             moved = []
-            for user in db.query(User).filter(User.id.in_(picked)).all():
-                if account_deletion.trash(db, user, staff):
-                    moved.append((str(user.id), user.email))
+            for user_id in picked:
+                email = account_deletion.trash(db, user_id, staff)
+                if email is not None:
+                    moved.append((str(user_id), email))
         finally:
             db.close()
         for user_id, email in moved:
@@ -1502,19 +1520,21 @@ class AccountTrashView(BaseView):
         return "success", f"Moved {self._counted(len(moved))} to the trash. Nothing was deleted."
 
     def _restore(self, request: Request, picked):
+        """Restore only accounts that are still in the trash when their turn comes."""
         db = SessionLocal()
         try:
             back = []
-            for user in db.query(User).filter(User.id.in_(picked)).all():
-                if account_deletion.restore(db, user):
-                    back.append((str(user.id), user.email))
+            for user_id in picked:
+                email = account_deletion.restore(db, user_id)
+                if email is not None:
+                    back.append((str(user_id), email))
         finally:
             db.close()
         for user_id, email in back:
             _record_action(request, "update", "User", user_id, {"trashed": False, "email": email})
         if not back:
             return "info", "None of those accounts was in the trash."
-        return "success", f"Restored {self._counted(len(back))}. They can sign in again."
+        return "success", f"Restored {self._counted(len(back))}."
 
     def _delete(self, request: Request, picked):
         """Remove accounts that are already in the trash, one at a time.
@@ -1527,12 +1547,8 @@ class AccountTrashView(BaseView):
         gone, stayed = 0, []
         db = SessionLocal()
         try:
-            ids = [
-                row[0]
-                for row in db.query(User.id).filter(User.id.in_(picked), User.trashed_at.isnot(None)).all()
-            ]
-            for user_id in ids:
-                user = db.get(User, user_id)
+            for user_id in picked:
+                user = account_deletion.lock_trashed(db, user_id)
                 if user is None:
                     continue
                 email = user.email
@@ -1552,7 +1568,7 @@ class AccountTrashView(BaseView):
                     stayed.append(f"{email}: its paid plan could not be cancelled, try again")
         finally:
             db.close()
-        if not ids:
+        if not gone and not stayed:
             return "error", "Only accounts in the trash can be deleted for good."
         message = f"Deleted {self._counted(gone)} for good." if gone else "Nothing was deleted."
         if stayed:
@@ -1799,7 +1815,10 @@ class JanitorView(BaseView):
 
         section = request.query_params.get("section")
         if request.method == "POST":
-            kind, message = await self._act(request, section)
+            if not _same_origin(request):
+                return Response("Forbidden", status_code=403)
+            form = await request.form()
+            kind, message = await asyncio.to_thread(self._act, request, section, form)
             query = {"notice": message, "notice_kind": kind}
             if section:
                 query["section"] = section
@@ -1861,42 +1880,34 @@ class JanitorView(BaseView):
             },
         )
 
-    async def _act(self, request: Request, section=None):
-        """Work out which action a submitted form asked for, and run it."""
-        form = await request.form()
+    def _act(self, request: Request, section, form):
+        """Run the requested cleanup and its audit writes on the worker thread."""
         if section in leftovers.SECTIONS:
-            return await self._clear(request, leftovers.SECTIONS[section], form)
+            return self._clear(request, leftovers.SECTIONS[section], form)
         if form.get("revoke_one"):
-            return await self._revoke(request, [str(form["revoke_one"])])
+            return self._revoke(request, [str(form["revoke_one"])])
         if form.get("notify_one"):
-            return await self._notify(request, [str(form["notify_one"])])
+            return self._notify(request, [str(form["notify_one"])])
         intent = form.get("intent")
         chosen = [str(key_id) for key_id in form.getlist("key_ids")]
         if intent == "revoke":
             single = str(form.get("key_id") or "")
             if not chosen and not single:
                 return "error", "Select at least one key first."
-            return await self._revoke(request, chosen or [single])
+            return self._revoke(request, chosen or [single])
         if intent == "revoke_all":
-            return await self._revoke(request, None)
+            return self._revoke(request, None)
         if intent == "notify":
-            return await self._notify(request, chosen)
+            return self._notify(request, chosen)
         if intent == "revoke_due":
-            db = SessionLocal()
-            try:
-                due = janitor.due_key_ids(db)
-            finally:
-                db.close()
-            if not due:
-                return "info", "No key is past its notice yet."
-            return await self._revoke(request, due)
+            return self._revoke(request, due_only=True)
         return "error", "Nothing was changed."
 
     @staticmethod
     def _may_touch_keys(request: Request) -> bool:
         return "is_active" in roles.editable_fields(request.session.get(ROLE_KEY), "APIKey")
 
-    async def _revoke(self, request: Request, key_ids):
+    def _revoke(self, request: Request, key_ids=None, *, due_only=False):
         """Switch off unused API keys: the ones named, or every one listed.
 
         Open to any role that may switch a key off from the API keys view, since
@@ -1906,22 +1917,25 @@ class JanitorView(BaseView):
         """
         if not self._may_touch_keys(request):
             return "error", "Your role cannot revoke keys."
-        db = SessionLocal()
-        try:
-            revoked = janitor.revoke_unused_keys(db, key_ids)
-        finally:
-            db.close()
+
+        with SessionLocal() as db:
+            if due_only:
+                revoked = janitor.revoke_due_keys(db, automatic=False)
+            else:
+                revoked = janitor.revoke_unused_keys(db, key_ids)
         for revoked_id, _name in revoked:
             _record_action(
                 request, "update", "APIKey", revoked_id,
                 {"is_active": False, "revoked_from": "cleanup"},
             )
         if not revoked:
+            if due_only:
+                return "info", "No key is past its notice yet."
             return "info", "Nothing was revoked. The key may have been used since the page loaded."
         count = len(revoked)
         return "success", f"Revoked {count} unused key{'' if count == 1 else 's'}."
 
-    async def _notify(self, request: Request, key_ids):
+    def _notify(self, request: Request, key_ids):
         """Email the owners of these unused keys that they will be revoked.
 
         A key only counts as warned once its owner's message was accepted by the
@@ -1934,14 +1948,8 @@ class JanitorView(BaseView):
         if not key_ids:
             return "error", "Select at least one key first."
 
-        def warn():
-            db = SessionLocal()
-            try:
-                return janitor.notify_owners(db, key_ids, outbound.send)
-            finally:
-                db.close()
-
-        warned, unreachable = await asyncio.to_thread(warn)
+        with SessionLocal() as db:
+            warned, unreachable = janitor.notify_owners(db, key_ids, outbound.send)
         for warned_id, _name in warned:
             _record_action(
                 request, "notify", "APIKey", warned_id,
@@ -1957,10 +1965,10 @@ class JanitorView(BaseView):
         if unreachable:
             parts.append("Could not email " + ", ".join(sorted(unreachable)) + "; their keys were not marked.")
         if not parts:
-            return "info", "Nothing was sent. The keys may have been used since the page loaded."
+            return "info", "No unused keys needed a new notice."
         return ("error" if unreachable else "success"), " ".join(parts)
 
-    async def _clear(self, request: Request, leftover, form):
+    def _clear(self, request: Request, leftover, form):
         """Delete rows from one leftover list: one, the selected, or all of them.
 
         Open to roles that may remove that model outright. The list is found

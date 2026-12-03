@@ -74,6 +74,7 @@ def test_removing_a_membership_starts_at_admin():
 
 
 def test_deleting_leftover_links_and_invites_starts_at_admin():
+    """Support staff can inspect cleanup rows, while removal requires an admin role."""
     for model in ("SharedLink", "WorkspaceInvite"):
         assert not roles.can_remove(roles.SUPPORT, model)
         assert roles.can_remove(roles.ADMIN, model)

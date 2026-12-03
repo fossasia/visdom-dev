@@ -11,8 +11,12 @@ any staff role that can already see workspaces, since it shows the same
 workspaces with numbers attached.
 """
 
+import asyncio
+import logging
+
 from sqladmin import BaseView, expose
 from sqlalchemy import func, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
 from starlette.requests import Request
 from starlette.responses import Response
@@ -27,6 +31,7 @@ _UNITS = ("B", "KB", "MB", "GB", "TB")
 
 
 def format_bytes(size) -> str:
+    """Format a byte count in binary multiples for the usage table."""
     value = float(max(0, size or 0))
     unit = 0
     while value >= 1024 and unit < len(_UNITS) - 1:
@@ -38,6 +43,7 @@ def format_bytes(size) -> str:
 
 
 def format_minutes(minutes) -> str:
+    """Show whole hours and remaining minutes of activity."""
     total = max(0, int(minutes or 0))
     hours, rest = divmod(total, 60)
     if hours == 0:
@@ -46,6 +52,7 @@ def format_minutes(minutes) -> str:
 
 
 def format_uptime(seconds) -> str | None:
+    """Show host uptime in whole days and hours when reported."""
     if seconds is None:
         return None
     days, rest = divmod(int(seconds), 86400)
@@ -54,13 +61,19 @@ def format_uptime(seconds) -> str | None:
 
 
 def _share(used, total):
+    """Round a usage percentage when its capacity is known."""
     return None if not total else round(100 * used / total)
 
 
 def database_size(db) -> int | None:
+    """Read the current PostgreSQL database's size when the query is available."""
     if db.get_bind().dialect.name != "postgresql":
         return None
-    return db.execute(text("SELECT pg_database_size(current_database())")).scalar()
+    try:
+        return db.execute(text("SELECT pg_database_size(current_database())")).scalar()
+    except SQLAlchemyError as exc:
+        logging.warning("Could not read the database size: %s", exc)
+        return None
 
 
 def usage_report(db, since=None) -> dict:
@@ -144,12 +157,18 @@ def server_report(db) -> dict:
         "disk": disk and {
             "used": format_bytes(disk["used"]),
             "total": format_bytes(disk["total"]),
-            "free": format_bytes(disk["total"] - disk["used"]),
-            "share": _share(disk["used"], disk["total"]),
+            "free": format_bytes(disk["free"]),
+            "share": _share(disk["used"], disk["used"] + disk["free"]),
         },
         "database": None if database is None else format_bytes(database),
         "uptime": format_uptime(stats["uptime_seconds"]),
     }
+
+
+def _reports():
+    """Build both reports on the worker that opens and closes their database session."""
+    with panel.SessionLocal() as db:
+        return usage_report(db), server_report(db)
 
 
 class UsageView(BaseView):
@@ -169,6 +188,7 @@ class UsageView(BaseView):
 
     @staticmethod
     def _allowed(request: Request) -> bool:
+        """Require the workspace visibility permission for the usage report."""
         return roles.can_see(request.session.get(ROLE_KEY), "Workspace")
 
     @expose("/usage", methods=["GET"])
@@ -187,12 +207,7 @@ class UsageView(BaseView):
         """
         if not self._allowed(request):
             return Response("Forbidden", status_code=403)
-        db = panel.SessionLocal()
-        try:
-            report = usage_report(db)
-            server = server_report(db)
-        finally:
-            db.close()
+        report, server = await asyncio.to_thread(_reports)
         return await self.templates.TemplateResponse(
             request,
             self.template,

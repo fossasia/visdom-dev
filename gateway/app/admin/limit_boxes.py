@@ -32,6 +32,7 @@ class LimitBoxes:
     """Draws the boxes, filled with what was typed or with the saved limits."""
 
     def __call__(self, field, **kwargs):
+        """Keep the submitted text visible if a limit fails validation."""
         saved = field.data if isinstance(field.data, dict) else {}
         invalid = " is-invalid" if "is-invalid" in str(kwargs.get("class", "")) else ""
         boxes = []
@@ -61,6 +62,7 @@ class LimitsField(wtforms.Field):
         self.typed = None
 
     def process(self, formdata, data=unset_value, extra_filters=None):
+        """Require every known limit and read an empty box as unlimited."""
         super().process(None, data, extra_filters)
         self.typed = None
         if formdata is None:
@@ -96,11 +98,12 @@ class FeatureLines(wtforms.TextAreaField):
     """A plan's feature bullets as a list, typed one to a line."""
 
     def _value(self):
+        """Prefer the submitted lines when re-rendering a form that failed validation."""
         if self.raw_data:
             return self.raw_data[0]
         return "\n".join(self.data or [])
 
     def process_formdata(self, valuelist):
+        """Store nonempty feature lines in their original order."""
         if valuelist:
             self.data = [line.strip() for line in valuelist[0].splitlines() if line.strip()]
-
