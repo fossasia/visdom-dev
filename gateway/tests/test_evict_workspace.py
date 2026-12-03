@@ -118,6 +118,7 @@ def _answering(monkeypatch, body=None, error=None):
     sent = []
 
     def fake_urlopen(request, timeout, context):
+        request.timeout = timeout
         sent.append(request)
         if error is not None:
             raise error
@@ -142,6 +143,7 @@ def test_admin_call_posts_a_signed_request_to_the_internal_port(monkeypatch, adm
     timestamp = int(request.get_header("X-visdom-timestamp"))
     expected = signature("admin-key", "POST", activity.EVICT_PATH, timestamp, body)
     assert request.get_header("X-visdom-signature") == expected
+    assert 0 < request.timeout <= 1.0
 
 
 def test_admin_call_does_not_call_without_the_admin_key(monkeypatch):
