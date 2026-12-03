@@ -213,16 +213,18 @@ def sync(db: Session, subscription_id: str) -> Subscription | None:
 
 
 def _owner(db: Session, found: dict) -> User | None:
+    """Lock and reload the owner before changing its subscription or tier."""
     customer = found.get("customer")
     if isinstance(customer, dict):
         customer = customer.get("id")
     user = None
+    owners = db.query(User).with_for_update().populate_existing()
     if customer:
-        user = db.query(User).filter(User.stripe_customer_id == customer).first()
+        user = owners.filter(User.stripe_customer_id == customer).first()
     if user is None:
         user_id = (found.get("metadata") or {}).get("user_id")
         try:
-            user = db.get(User, uuid.UUID(str(user_id))) if user_id else None
+            user = owners.filter(User.id == uuid.UUID(str(user_id))).one_or_none() if user_id else None
         except (TypeError, ValueError):
             user = None
         if user is not None and user.stripe_customer_id not in (None, customer):
@@ -233,6 +235,15 @@ def _owner(db: Session, found: dict) -> User | None:
 
 
 def record(db: Session, found: dict) -> Subscription | None:
+    """Record and commit a subscription received from the provider."""
+    row = _record(db, found)
+    if row is not None:
+        db.commit()
+    return row
+
+
+def _record(db: Session, found: dict) -> Subscription | None:
+    """Apply a subscription in the caller's transaction, including during deletion."""
     user = _owner(db, found)
     if user is None:
         logging.warning("subscription %s belongs to no account here", found.get("id"))
@@ -258,7 +269,6 @@ def record(db: Session, found: dict) -> Subscription | None:
         _call(lambda v1: v1.subscriptions.update(row.id, params={"cancel_at_period_end": True}))
         row.ends_at = row.current_period_end
     settle_tier(db, user)
-    db.commit()
     return row
 
 
@@ -319,15 +329,15 @@ def _ended_at_stripe(db: Session, user: User, row: Subscription) -> bool:
     except stripe.InvalidRequestError:
         row.status = "canceled"
         row.ends_at = utcnow()
+        db.flush()
         settle_tier(db, user)
-        db.commit()
         return True
     except stripe.StripeError as exc:
         logging.warning("stripe call failed: %s", exc)
         raise PaymentsDown("The payment provider could not be reached. Try again shortly.") from exc
     if found.get("status") not in ENDED:
         return False
-    record(db, found)
+    _record(db, found)
     return True
 
 
@@ -346,12 +356,12 @@ def _change(db: Session, user: User, row: Subscription, make) -> bool:
 
 
 def stop_renewing(db: Session, user: User) -> None:
+    """Stop each renewal while the deletion request holds the account lock."""
     for row in _open(db, user):
         if _change(
             db, user, row, lambda v1, sid=row.id: v1.subscriptions.update(sid, params={"cancel_at_period_end": True})
         ):
             row.ends_at = row.current_period_end
-            db.commit()
 
 
 def end_now(db: Session, user: User) -> None:

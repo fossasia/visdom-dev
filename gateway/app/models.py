@@ -79,6 +79,8 @@ class User(Base):
     bypass_limits = Column(Boolean, default=False, nullable=False, server_default="false")
     trashed_at = Column(DateTime(timezone=True), nullable=True)
     trashed_by = Column(String, nullable=True)
+    active_before_trash = Column(Boolean, nullable=True)
+    plot_removal_started_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_users_username_lower", func.lower(username), unique=True),

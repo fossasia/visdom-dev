@@ -75,12 +75,12 @@ def counter_delta(previous: int, current: int) -> int:
     return current - previous
 
 
-def take_tick(db: Session) -> bool:
-    """Whether this worker is the one to sample now."""
+def take_tick(db: Session, key: int = _TICK_LOCK) -> bool:
+    """Take a job's lock for this transaction if another worker hasn't taken it."""
     if db.get_bind().dialect.name != "postgresql":
         return True
     granted = db.execute(
-        text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": _TICK_LOCK}
+        text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": key}
     ).scalar()
     return bool(granted)
 
