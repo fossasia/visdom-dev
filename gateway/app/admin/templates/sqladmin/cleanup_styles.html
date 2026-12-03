@@ -1,26 +1,26 @@
 <style>
   .ap-crumb {
     font-size: 13px;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
     margin-bottom: 6px;
   }
 
   .ap-crumb a {
-    color: var(--ap-blue);
+    color: var(--vis-accent);
     text-decoration: none;
   }
 
   .ap-explain {
     font-size: 14px;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
     margin-bottom: 16px;
     max-width: 760px;
   }
 
   .ap-warn {
-    background: #fff7e6;
-    color: #8a5a00;
-    border-radius: var(--ap-radius-sm);
+    background: var(--vis-warning-subtle);
+    color: var(--vis-text);
+    border-radius: var(--vis-radius-3);
     padding: 12px 16px;
     font-size: 14px;
     margin-bottom: 16px;
@@ -32,40 +32,40 @@
     gap: 8px;
     align-items: center;
     padding: 14px 18px;
-    border-bottom: 1px solid var(--ap-hairline);
+    border-bottom: 1px solid var(--vis-border);
   }
 
   .ap-bulk-label {
     font-size: 13px;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
     margin-right: 4px;
   }
 
   .ap-act {
-    border: 1px solid var(--ap-hairline);
-    background: var(--ap-surface);
-    border-radius: 999px;
+    border: 1px solid var(--vis-border);
+    background: var(--vis-bg-surface);
+    border-radius: var(--vis-radius-2);
     padding: 5px 14px;
     font-size: 13px;
     font-weight: 500;
-    color: var(--ap-ink);
+    color: var(--vis-text);
     cursor: pointer;
   }
 
   .ap-act:hover:not(:disabled) {
-    border-color: var(--ap-blue);
-    color: var(--ap-blue);
+    border-color: var(--vis-accent);
+    color: var(--vis-accent);
   }
 
   .ap-act.is-danger {
-    color: #b42318;
-    border-color: #f1c5c0;
+    color: var(--vis-danger-text);
+    border-color: var(--vis-danger-border);
   }
 
   .ap-act.is-danger:hover:not(:disabled) {
-    background: #fdecea;
-    color: #b42318;
-    border-color: #e8a19a;
+    background: var(--vis-danger-subtle);
+    color: var(--vis-danger-text);
+    border-color: var(--vis-danger-border);
   }
 
   .ap-act:disabled {

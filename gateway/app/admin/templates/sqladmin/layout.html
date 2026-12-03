@@ -1,4 +1,5 @@
-{% extends "sqladmin/base.html" %}
+{% extends "sqladmin_original/base.html" %}
+{# Use the package base because the local sqladmin/base.html extends this layout. #}
 
 {% macro nav_row(menu, request) %}
 <a class="ap-nav-row {% if menu.is_active(request) %}is-active{% endif %}" href="{{ menu.url(request) }}">
@@ -26,37 +27,306 @@
 
 {% block head_tail %}
 <style>
+:root {
+  /* Brand, actions and selection */
+  --vis-brand: #3b5998;
+  --vis-brand-hover: #24386b;
+  --vis-accent: #2f6fed;
+  --vis-accent-hover: #2559c9;
+  --vis-accent-subtle: #e6ecfa;
+  --vis-accent-border: #cddaf3;
+  --vis-focus-ring: var(--vis-accent);
+
+  /* Surfaces and type */
+  --vis-bg-canvas: #f5f5f5;
+  --vis-bg-surface: #ffffff;
+  --vis-bg-subtle: #f0f0f0;
+  --vis-bg-hover: #e6e6e6;
+  --vis-border: #dedede;
+  --vis-border-strong: #cccccc;
+  --vis-text: #333333;
+  --vis-text-muted: #6b6b6b;
+  --vis-text-on-accent: var(--vis-bg-surface);
+  --vis-bg-dark: #0f1117;
+  --vis-bg-dark-raised: #1a1f2e;
+  --vis-bg-dark-hover: #2d3748;
+  --vis-slate: #4a5568;
+  --vis-text-on-dark-muted: #e2e8f0;
+
+  /* Status and feedback */
+  --vis-success: #3f9d3f;
+  --vis-success-text: #1e7e34;
+  --vis-warning: #e0912f;
+  --vis-danger: #e5484d;
+  --vis-danger-text: #b52b27;
+  --vis-danger-hover: #c9302c;
+  --vis-danger-subtle: #fbe9e9;
+  --vis-success-subtle: color-mix(in srgb, var(--vis-success) 12%, transparent);
+  --vis-success-border: color-mix(in srgb, var(--vis-success) 30%, transparent);
+  --vis-warning-subtle: color-mix(in srgb, var(--vis-warning) 12%, transparent);
+  --vis-danger-border: color-mix(in srgb, var(--vis-danger) 30%, transparent);
+
+  /* Overlays and focus */
+  --vis-clear: transparent;
+  --vis-scrim: rgba(0, 0, 0, 0.5);
+  --vis-on-dark-hover: rgba(255, 255, 255, 0.08);
+  --vis-on-dark-active: rgba(255, 255, 255, 0.16);
+  --vis-on-dark-border: rgba(255, 255, 255, 0.2);
+  --vis-on-dark-track: rgba(255, 255, 255, 0.25);
+  --vis-shadow-focus: 0 0 0 3px color-mix(in srgb, var(--vis-focus-ring) 15%, transparent);
+  --vis-shadow-selected: 0 0 0 1px var(--vis-accent);
+
+  /* Visdom toasts */
+  --vis-toast-info: #337ab7;
+  --vis-toast-success: #5cb85c;
+  --vis-toast-warning: #f0ad4e;
+  --vis-toast-error: #d9534f;
+  --vis-toast-pill-text: #2a2a2a;
+  --vis-toast-pill-border: #e0e0e0;
+  --vis-toast-progress: rgba(255, 255, 255, 0.7);
+
+  /* Type, corners and elevation */
+  --vis-font-ui: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --vis-radius-flat: 0;
+  --vis-radius-1: 3px;
+  --vis-radius-2: 6px;
+  --vis-radius-3: 8px;
+  --vis-radius-toast: 4px;
+  --vis-radius-pill: 999px;
+  --vis-radius-round: 50%;
+  --vis-shadow-1: 0 1px 5px rgba(0, 0, 0, 0.1);
+  --vis-shadow-2: 0 4px 16px rgba(0, 0, 0, 0.16);
+  --vis-shadow-toast: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+  /* SQLAdmin's Tabler controls and the standalone login share these values. */
   :root {
-    --ap-blue: #2f6ef0;
-    --ap-blue-bright: #4d8bf5;
-    --ap-blue-soft: rgba(47, 110, 240, .1);
-    --ap-chrome: #1d273b;
-    --ap-side: #1a2332;
-    --ap-on-dark: rgba(255, 255, 255, .58);
-    --ap-bg: #f5f6f8;
-    --ap-surface: #ffffff;
-    --ap-ink: #1d1d1f;
-    --ap-ink-soft: #6e7481;
-    --ap-hairline: rgba(0, 0, 0, .07);
-    --ap-radius: 14px;
-    --ap-radius-sm: 10px;
-    --ap-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 6px 20px rgba(16, 24, 40, .05);
+    --tblr-font-sans-serif: var(--vis-font-ui);
+    --tblr-font-monospace: var(--vis-font-ui);
+    --tblr-body-font-family: var(--vis-font-ui);
+    --tblr-body-color: var(--vis-text);
+    --tblr-body-bg: var(--vis-bg-canvas);
+    --tblr-bg-surface: var(--vis-bg-surface);
+    --tblr-bg-surface-secondary: var(--vis-bg-canvas);
+    --tblr-bg-surface-tertiary: var(--vis-bg-subtle);
+    --tblr-bg-surface-inverted: var(--vis-bg-dark);
+    --tblr-bg-forms: var(--vis-bg-surface);
+    --tblr-text-inverted: var(--vis-text-on-accent);
+    --tblr-secondary-color: var(--vis-text-muted);
+    --tblr-tertiary: var(--vis-text-muted);
+    --tblr-tertiary-color: var(--vis-text-muted);
+    --tblr-secondary-bg: var(--vis-bg-hover);
+    --tblr-muted: var(--vis-text-muted);
+    --tblr-disabled-color: var(--vis-text-muted);
+    --tblr-dark: var(--vis-text);
+    --tblr-light: var(--vis-bg-subtle);
+    --tblr-light-fg: var(--vis-text);
+    --tblr-light-darken: var(--vis-bg-hover);
+    --tblr-primary: var(--vis-accent);
+    --tblr-primary-darken: var(--vis-accent-hover);
+    --tblr-primary-fg: var(--vis-text-on-accent);
+    --tblr-secondary: var(--vis-text-muted);
+    --tblr-secondary-darken: var(--vis-slate);
+    --tblr-secondary-fg: var(--vis-text-on-accent);
+    --tblr-success: var(--vis-success);
+    --tblr-warning: var(--vis-warning);
+    --tblr-danger: var(--vis-danger);
+    --tblr-danger-darken: var(--vis-danger-hover);
+    --tblr-danger-fg: var(--vis-text-on-accent);
+    --tblr-link-color: var(--vis-accent);
+    --tblr-link-hover-color: var(--vis-accent-hover);
+    --tblr-active-bg: var(--vis-accent-subtle);
+    --tblr-border-color: var(--vis-border);
+    --tblr-border-color-translucent: var(--vis-border);
+    --tblr-border-active-color: var(--vis-border-strong);
+    --tblr-border-radius: var(--vis-radius-2);
+    --tblr-border-radius-sm: var(--vis-radius-1);
+    --tblr-border-radius-lg: var(--vis-radius-3);
+    --tblr-shadow-card: var(--vis-shadow-1);
+    --tblr-shadow-input: var(--vis-shadow-1);
+    --tblr-shadow-dropdown: var(--vis-shadow-2);
+    --tblr-form-valid-color: var(--vis-success-text);
+    --tblr-form-valid-border-color: var(--vis-success);
+    --tblr-form-invalid-color: var(--vis-danger-text);
+    --tblr-form-invalid-border-color: var(--vis-danger);
+  }
+
+  .btn {
+    --tblr-btn-focus-box-shadow: var(--vis-shadow-focus);
+  }
+
+  .btn:not([class*="btn-"]) {
+    --tblr-btn-active-bg: var(--vis-accent-subtle);
+  }
+
+  .btn-danger {
+    --tblr-btn-bg: var(--vis-danger-text);
+    --tblr-btn-disabled-bg: var(--vis-danger-text);
+  }
+
+  .card {
+    --tblr-card-inner-border-radius: var(--vis-radius-3);
+  }
+
+  .table {
+    --tblr-table-hover-bg: var(--vis-bg-hover);
+  }
+
+  .dropdown-menu {
+    --tblr-dropdown-border-radius: var(--vis-radius-3);
+    --tblr-dropdown-link-hover-bg: var(--vis-bg-hover);
+  }
+
+  .pagination {
+    --tblr-pagination-focus-box-shadow: var(--vis-shadow-focus);
+    --tblr-pagination-active-color: var(--vis-text-on-accent);
+  }
+
+  .modal {
+    --tblr-modal-inner-border-radius: var(--vis-radius-3);
+    --tblr-modal-box-shadow: var(--vis-shadow-2);
+  }
+
+  .modal-backdrop {
+    --tblr-backdrop-bg: var(--vis-scrim);
+    --tblr-backdrop-opacity: 1;
+  }
+
+  .form-control:focus,
+  .form-select:focus,
+  .form-check-input:focus {
+    border-color: var(--vis-focus-ring);
+    box-shadow: var(--vis-shadow-focus);
+  }
+
+  .form-control.is-invalid:focus,
+  .form-select.is-invalid:focus {
+    box-shadow: var(--vis-shadow-focus);
+  }
+
+  .input-group-flat:focus-within {
+    box-shadow: var(--vis-shadow-focus);
+  }
+
+  .input-group-flat:focus-within .form-control,
+  .input-group-flat:focus-within .input-group-text {
+    border-color: var(--vis-focus-ring) !important;
+  }
+
+  .input-group-flat .form-control:focus {
+    box-shadow: none;
+  }
+
+  .required-label::before,
+  .chars-count-label.warning {
+    color: var(--vis-danger-text);
+  }
+
+  .text-success {
+    color: var(--vis-success-text) !important;
+  }
+
+  .text-danger {
+    color: var(--vis-danger-text) !important;
+  }
+
+  .alert-danger {
+    --tblr-alert-color: var(--vis-danger-text);
+    --tblr-alert-border-color: var(--vis-danger-border);
+    color: var(--vis-danger-text);
+    background-color: var(--vis-danger-subtle);
+  }
+
+  .select2-dropdown,
+  .select2-container--default .select2-selection--single,
+  .select2-container--default .select2-selection--multiple,
+  .select2-container--default .select2-search--dropdown .select2-search__field {
+    background-color: var(--vis-bg-surface);
+    border-color: var(--vis-border);
+    border-radius: var(--vis-radius-2);
+  }
+
+  .select2-dropdown {
+    box-shadow: var(--vis-shadow-2);
+  }
+
+  .select2-container .select2-search--inline .select2-search__field {
+    font-family: var(--vis-font-ui);
+  }
+
+  .select2-container--default .select2-selection--single .select2-selection__rendered {
+    color: var(--vis-text);
+  }
+
+  .select2-container--default .select2-selection--single .select2-selection__placeholder,
+  .select2-container--default .select2-results__option--disabled {
+    color: var(--vis-text-muted);
+  }
+
+  .select2-container--default .select2-selection--single .select2-selection__arrow b {
+    border-color: var(--vis-text-muted) var(--vis-clear) var(--vis-clear);
+  }
+
+  .select2-container--default.select2-container--open .select2-selection--single .select2-selection__arrow b {
+    border-color: var(--vis-clear) var(--vis-clear) var(--vis-text-muted);
+  }
+
+  .select2-container--default.select2-container--disabled .select2-selection {
+    background-color: var(--vis-bg-subtle);
+  }
+
+  .select2-container--default.select2-container--focus .select2-selection,
+  .select2-container--default .select2-selection:focus {
+    border-color: var(--vis-focus-ring);
+    box-shadow: var(--vis-shadow-focus);
+  }
+
+  .select2-container--default .select2-selection--multiple .select2-selection__choice {
+    background-color: var(--vis-bg-subtle);
+    border-color: var(--vis-border);
+    border-radius: var(--vis-radius-1);
+  }
+
+  .select2-container--default .select2-selection--multiple .select2-selection__choice__remove {
+    color: var(--vis-text-muted);
+    border-color: var(--vis-border);
+    border-start-start-radius: var(--vis-radius-1);
+    border-end-start-radius: var(--vis-radius-1);
+  }
+
+  .select2-container--default .select2-selection--multiple .select2-selection__choice__remove:is(:hover, :focus) {
+    color: var(--vis-text);
+    background-color: var(--vis-bg-hover);
+  }
+
+  .select2-container--default .select2-results__option--selected {
+    background-color: var(--vis-accent-subtle);
+  }
+
+  .select2-container--default .select2-results__option--highlighted.select2-results__option--selectable {
+    color: var(--vis-text-on-accent);
+    background-color: var(--vis-accent);
+  }
+</style>
+{% block console_styles %}
+<style>
+  :root {
     --ap-ease: cubic-bezier(.25, .1, .25, 1);
     --ap-side-width: 232px;
     --ap-chrome-height: 52px;
   }
 
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
-    background: var(--ap-bg);
-    color: var(--ap-ink);
+    font-family: var(--vis-font-ui);
+    background: var(--vis-bg-canvas);
+    color: var(--vis-text);
     -webkit-font-smoothing: antialiased;
     letter-spacing: -.006em;
   }
 
   .ap-chrome {
-    background: var(--ap-chrome);
-    color: #fff;
+    background: var(--vis-brand);
+    color: var(--vis-text-on-accent);
     height: var(--ap-chrome-height);
     display: flex;
     align-items: center;
@@ -68,14 +338,14 @@
   }
 
   .ap-chrome.is-danger {
-    background: #a4262c;
+    background: var(--vis-danger-text);
   }
 
   .ap-brand {
     display: flex;
     align-items: center;
     gap: 10px;
-    color: #fff;
+    color: var(--vis-text-on-accent);
     font-size: 15px;
     font-weight: 600;
     text-decoration: none;
@@ -85,7 +355,7 @@
   }
 
   .ap-brand:hover {
-    color: #fff;
+    color: var(--vis-text-on-accent);
     text-decoration: none;
   }
 
@@ -104,13 +374,13 @@
 
   .ap-limit-name {
     font-size: 13px;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
   }
 
   .ap-brand-mark {
     width: 22px;
     height: 22px;
-    border-radius: 6px;
+    border-radius: var(--vis-radius-1);
     flex: none;
   }
 
@@ -120,15 +390,15 @@
     letter-spacing: .08em;
     text-transform: uppercase;
     padding: 3px 9px;
-    border-radius: 980px;
-    background: rgba(255, 255, 255, .14);
-    color: #fff;
+    border-radius: var(--vis-radius-1);
+    background: var(--vis-on-dark-active);
+    color: var(--vis-text-on-accent);
     flex: none;
   }
 
   .ap-env.is-bypass {
-    background: #f5a524;
-    color: #1d1d1f;
+    background: var(--vis-warning);
+    color: var(--vis-text);
     text-decoration: none;
   }
 
@@ -141,7 +411,7 @@
 
   .ap-context-name {
     font-size: 13px;
-    color: var(--ap-on-dark);
+    color: var(--vis-text-on-dark-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -149,7 +419,7 @@
   }
 
   .ap-context-name strong {
-    color: #fff;
+    color: var(--vis-text-on-accent);
     font-weight: 600;
   }
 
@@ -163,7 +433,7 @@
 
   .ap-who {
     font-size: 13px;
-    color: var(--ap-on-dark);
+    color: var(--vis-text-on-dark-muted);
     display: flex;
     align-items: center;
     gap: 7px;
@@ -173,9 +443,9 @@
     font-size: 11px;
     font-weight: 500;
     padding: 2px 8px;
-    border-radius: 980px;
-    background: rgba(255, 255, 255, .14);
-    color: #fff;
+    border-radius: var(--vis-radius-1);
+    background: var(--vis-on-dark-active);
+    color: var(--vis-text-on-accent);
   }
 
   .ap-chip {
@@ -185,39 +455,39 @@
     min-height: 32px;
     padding: 0 14px;
     border: 0;
-    border-radius: 980px;
+    border-radius: var(--vis-radius-2);
     font-size: 13px;
     font-weight: 500;
     text-decoration: none;
     white-space: nowrap;
-    background: rgba(255, 255, 255, .14);
-    color: #fff;
+    background: var(--vis-on-dark-hover);
+    color: var(--vis-text-on-accent);
     transition: background .2s var(--ap-ease), transform .2s var(--ap-ease);
   }
 
   .ap-chip:hover {
-    background: rgba(255, 255, 255, .24);
-    color: #fff;
+    background: var(--vis-on-dark-active);
+    color: var(--vis-text-on-accent);
     text-decoration: none;
     transform: scale(1.02);
   }
 
   .ap-chip.is-primary {
-    background: var(--ap-blue);
+    background: var(--vis-accent);
   }
 
   .ap-chip.is-primary:hover {
-    background: var(--ap-blue-bright);
+    background: var(--vis-accent-hover);
   }
 
   .ap-chip.is-danger {
-    background: rgba(255, 255, 255, .12);
-    color: #ffb4b4;
+    background: var(--vis-danger-subtle);
+    color: var(--vis-danger-text);
   }
 
   .ap-chip.is-danger:hover {
-    background: #a4262c;
-    color: #fff;
+    background: var(--vis-danger-hover);
+    color: var(--vis-text-on-accent);
   }
 
   .ap-shell {
@@ -230,7 +500,7 @@
     width: var(--ap-side-width);
     flex: none;
     align-self: stretch;
-    background: var(--ap-side);
+    background: var(--vis-brand);
     padding: 18px 12px 40px;
     position: sticky;
     top: var(--ap-chrome-height);
@@ -247,7 +517,7 @@
     font-weight: 600;
     letter-spacing: .07em;
     text-transform: uppercase;
-    color: rgba(255, 255, 255, .38);
+    color: var(--vis-text-on-dark-muted);
     padding: 0 12px;
     margin-bottom: 6px;
   }
@@ -259,23 +529,23 @@
     min-height: 36px;
     padding: 0 12px;
     margin-bottom: 2px;
-    border-radius: var(--ap-radius-sm);
+    border-radius: var(--vis-radius-2);
     font-size: 14px;
     font-weight: 500;
-    color: var(--ap-on-dark);
+    color: var(--vis-text-on-dark-muted);
     text-decoration: none;
     transition: background .2s var(--ap-ease), color .2s var(--ap-ease);
   }
 
   .ap-nav-row:hover {
-    background: rgba(255, 255, 255, .07);
-    color: #fff;
+    background: var(--vis-on-dark-hover);
+    color: var(--vis-text-on-accent);
     text-decoration: none;
   }
 
   .ap-nav-row.is-active {
-    background: var(--ap-blue);
-    color: #fff;
+    background: var(--vis-accent);
+    color: var(--vis-text-on-accent);
   }
 
   .ap-nav-row.is-active .ap-nav-icon {
@@ -305,7 +575,7 @@
 
   .ap-page-subtitle {
     font-size: 14px;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
     margin-top: 4px;
   }
 
@@ -314,9 +584,9 @@
   }
 
   .ap-menu {
-    border: 1px solid var(--ap-hairline);
-    border-radius: var(--ap-radius-sm);
-    box-shadow: var(--ap-shadow);
+    border: 1px solid var(--vis-border);
+    border-radius: var(--vis-radius-3);
+    box-shadow: var(--vis-shadow-2);
     padding: 6px;
     margin-top: 6px;
     min-width: 200px;
@@ -326,14 +596,14 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    border-radius: 8px;
+    border-radius: var(--vis-radius-2);
     padding: 8px 10px;
     font-size: 14px;
-    color: var(--ap-ink);
+    color: var(--vis-text);
   }
 
   .ap-menu-item:hover {
-    background: rgba(0, 0, 0, .04);
+    background: var(--vis-bg-hover);
   }
 
   .ap-menu-icon {
@@ -344,14 +614,14 @@
   }
 
   .card {
-    background: var(--ap-surface);
-    border: 1px solid var(--ap-hairline);
-    border-radius: var(--ap-radius);
-    box-shadow: var(--ap-shadow);
+    background: var(--vis-bg-surface);
+    border: 1px solid var(--vis-border);
+    border-radius: var(--vis-radius-3);
+    box-shadow: var(--vis-shadow-1);
   }
 
   .card-header {
-    border-bottom: 1px solid var(--ap-hairline);
+    border-bottom: 1px solid var(--vis-border);
     padding: 16px 20px;
     min-height: 0;
   }
@@ -364,7 +634,7 @@
   }
 
   .table {
-    --tblr-table-color: var(--ap-ink);
+    --tblr-table-color: var(--vis-text);
     font-size: 14px;
   }
 
@@ -372,23 +642,23 @@
     font-size: 12px;
     font-weight: 500;
     text-transform: none;
-    color: var(--ap-ink-soft);
-    border-bottom: 1px solid var(--ap-hairline);
+    color: var(--vis-text-muted);
+    border-bottom: 1px solid var(--vis-border);
     padding: 12px 16px;
   }
 
   .table tbody td {
     padding: 14px 16px;
-    border-top: 1px solid var(--ap-hairline);
+    border-top: 1px solid var(--vis-border);
     vertical-align: middle;
   }
 
   .table tbody tr:hover {
-    background: rgba(0, 0, 0, .015);
+    background: var(--vis-bg-hover);
   }
 
   .btn {
-    border-radius: 980px;
+    border-radius: var(--vis-radius-2);
     font-size: 14px;
     font-weight: 500;
     padding: 8px 18px;
@@ -400,31 +670,31 @@
   }
 
   .btn-primary {
-    background: var(--ap-blue);
-    border-color: var(--ap-blue);
+    background: var(--vis-accent);
+    border-color: var(--vis-accent);
   }
 
   .btn-primary:hover {
-    background: var(--ap-blue-bright);
-    border-color: var(--ap-blue-bright);
+    background: var(--vis-accent-hover);
+    border-color: var(--vis-accent-hover);
   }
 
   .form-control,
   .form-select {
-    border-radius: var(--ap-radius-sm);
-    border-color: var(--ap-hairline);
+    border-radius: var(--vis-radius-2);
+    border-color: var(--vis-border);
     font-size: 14px;
     padding: 9px 13px;
   }
 
   .form-control:focus,
   .form-select:focus {
-    border-color: var(--ap-blue);
-    box-shadow: 0 0 0 3px var(--ap-blue-soft);
+    border-color: var(--vis-accent);
+    box-shadow: var(--vis-shadow-focus);
   }
 
   a {
-    color: var(--ap-blue);
+    color: var(--vis-accent);
     text-decoration: none;
   }
 
@@ -434,14 +704,14 @@
 
   .pagination .page-link {
     border: 0;
-    border-radius: 8px;
-    color: var(--ap-ink-soft);
+    border-radius: var(--vis-radius-2);
+    color: var(--vis-text-muted);
     font-size: 14px;
   }
 
   .pagination .page-item.active .page-link {
-    background: var(--ap-blue);
-    color: #fff;
+    background: var(--vis-accent);
+    color: var(--vis-text-on-accent);
   }
 
   @media (max-width: 992px) {
@@ -506,11 +776,11 @@
     min-width: 260px;
     padding: 11px 14px;
     overflow: hidden;
-    border-radius: var(--ap-radius-sm);
-    color: #fff;
+    border-radius: var(--vis-radius-toast);
+    color: var(--vis-text-on-accent);
     font-size: 13.5px;
     line-height: 1.45;
-    box-shadow: 0 6px 20px rgba(16, 24, 40, .18);
+    box-shadow: var(--vis-shadow-toast);
     pointer-events: auto;
     animation: ap-toast-enter .2s ease-out;
   }
@@ -520,27 +790,27 @@
   }
 
   .ap-toast-info {
-    background: #337ab7;
+    background: var(--vis-toast-info);
   }
 
   .ap-toast-success {
-    background: #5cb85c;
+    background: var(--vis-toast-success);
   }
 
   .ap-toast-warning {
-    background: #f0ad4e;
+    background: var(--vis-toast-warning);
   }
 
   .ap-toast-error {
-    background: #d9534f;
+    background: var(--vis-toast-error);
   }
 
   .ap-toast-icon {
     flex: none;
     width: 18px;
     height: 18px;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, .25);
+    border-radius: var(--vis-radius-round);
+    background: var(--vis-on-dark-track);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -556,7 +826,7 @@
 
   .ap-toast-close {
     flex: none;
-    background: transparent;
+    background: var(--vis-clear);
     border: none;
     color: inherit;
     font-size: 17px;
@@ -576,7 +846,7 @@
     bottom: 0;
     height: 3px;
     width: 100%;
-    background: rgba(255, 255, 255, .7);
+    background: var(--vis-toast-progress);
     transform-origin: left;
     animation: ap-toast-progress linear forwards;
   }
@@ -589,7 +859,7 @@
     align-items: center;
     justify-content: center;
     padding: 16px;
-    background: rgba(16, 24, 40, .45);
+    background: var(--vis-scrim);
     animation: ap-fade .15s ease-out;
   }
 
@@ -597,9 +867,9 @@
     width: 100%;
     max-width: 420px;
     padding: 22px 24px;
-    background: var(--ap-surface);
-    border-radius: var(--ap-radius);
-    box-shadow: 0 20px 50px rgba(16, 24, 40, .25);
+    background: var(--vis-bg-surface);
+    border-radius: var(--vis-radius-3);
+    box-shadow: var(--vis-shadow-2);
     animation: ap-toast-enter .18s ease-out;
   }
 
@@ -613,7 +883,7 @@
     margin: 0 0 20px;
     font-size: 14px;
     line-height: 1.5;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
   }
 
   .ap-confirm-actions {
@@ -624,25 +894,30 @@
 
   .ap-confirm-btn {
     padding: 7px 16px;
-    border: 1px solid var(--ap-hairline);
-    border-radius: 999px;
-    background: var(--ap-surface);
-    color: var(--ap-ink);
+    border: 1px solid var(--vis-border);
+    border-radius: var(--vis-radius-2);
+    background: var(--vis-bg-surface);
+    color: var(--vis-text);
     font-size: 13.5px;
     font-weight: 600;
     cursor: pointer;
   }
 
   .ap-confirm-btn.is-primary {
-    background: var(--ap-blue);
-    border-color: var(--ap-blue);
-    color: #fff;
+    background: var(--vis-accent);
+    border-color: var(--vis-accent);
+    color: var(--vis-text-on-accent);
   }
 
   .ap-confirm-btn.is-danger {
-    background: #d64545;
-    border-color: #d64545;
-    color: #fff;
+    background: var(--vis-danger-text);
+    border-color: var(--vis-danger-text);
+    color: var(--vis-text-on-accent);
+  }
+
+  .ap-confirm-btn.is-danger:hover {
+    background: var(--vis-danger-hover);
+    border-color: var(--vis-danger-hover);
   }
 
   #modal-delete .modal-dialog {
@@ -674,6 +949,7 @@
     to { opacity: 1; }
   }
 </style>
+{% endblock %}
 {% endblock %}
 
 {% block body %}

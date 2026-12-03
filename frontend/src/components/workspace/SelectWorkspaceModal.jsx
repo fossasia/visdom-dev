@@ -128,7 +128,7 @@ const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, 
             {workspaces.length === 0
               ? "You don't belong to any workspaces yet."
               : section === 'starred'
-              ? 'No starred workspaces yet — click the star on a workspace to pin it here.'
+              ? 'No starred workspaces yet. Click the star on a workspace to pin it here.'
               : 'No workspaces match your search.'}
           </div>
         ) : (
@@ -161,7 +161,7 @@ const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, 
                     title={ws.starred ? 'Unstar workspace' : 'Star workspace'}
                     className={ws.starred ? 'gc-text-star-active' : 'gc-text-star-inactive'}
                   >
-                    <Star size={15} fill={ws.starred ? '#f59e0b' : 'none'} />
+                    <Star size={15} fill={ws.starred ? 'var(--vis-warning)' : 'none'} />
                   </span>
                   {isActive && <Check size={15} className="gc-text-blue" />}
                 </span>

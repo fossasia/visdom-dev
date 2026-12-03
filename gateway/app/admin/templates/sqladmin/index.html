@@ -16,10 +16,10 @@
 
   .ap-stat {
     display: block;
-    background: var(--ap-surface);
-    border: 1px solid var(--ap-hairline);
-    border-radius: var(--ap-radius);
-    box-shadow: var(--ap-shadow);
+    background: var(--vis-bg-surface);
+    border: 1px solid var(--vis-border);
+    border-radius: var(--vis-radius-3);
+    box-shadow: var(--vis-shadow-1);
     padding: 22px 24px;
     text-decoration: none;
     color: inherit;
@@ -30,7 +30,7 @@
     text-decoration: none;
     color: inherit;
     transform: translateY(-2px);
-    box-shadow: 0 2px 4px rgba(16, 24, 40, .05), 0 12px 28px rgba(16, 24, 40, .08);
+    box-shadow: var(--vis-shadow-2);
   }
 
   .ap-stat-value {
@@ -44,7 +44,7 @@
   .ap-stat-label {
     margin-top: 6px;
     font-size: 14px;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
     white-space: nowrap;
   }
 
@@ -66,10 +66,10 @@
     display: flex;
     align-items: baseline;
     gap: 12px;
-    background: var(--ap-surface);
-    border: 1px solid var(--ap-hairline);
-    border-radius: var(--ap-radius);
-    box-shadow: var(--ap-shadow);
+    background: var(--vis-bg-surface);
+    border: 1px solid var(--vis-border);
+    border-radius: var(--vis-radius-3);
+    box-shadow: var(--vis-shadow-1);
     padding: 18px 20px;
     text-decoration: none;
     color: inherit;
@@ -83,27 +83,28 @@
   }
 
   .ap-flag-count {
+    background-color: var(--vis-warning-subtle);
     font-size: 26px;
     font-weight: 600;
     letter-spacing: -.02em;
-    color: #b4690e;
+    color: var(--vis-text);
     font-variant-numeric: tabular-nums;
   }
 
   .ap-flag-label {
     font-size: 14px;
-    color: var(--ap-ink);
+    color: var(--vis-text);
     line-height: 1.35;
   }
 
   .ap-all-clear {
-    background: var(--ap-surface);
-    border: 1px solid var(--ap-hairline);
-    border-radius: var(--ap-radius);
-    box-shadow: var(--ap-shadow);
+    background: var(--vis-bg-surface);
+    border: 1px solid var(--vis-border);
+    border-radius: var(--vis-radius-3);
+    box-shadow: var(--vis-shadow-1);
     padding: 18px 20px;
     font-size: 14px;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
     margin-bottom: 32px;
   }
 </style>
