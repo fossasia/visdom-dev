@@ -73,7 +73,8 @@
 
 <div class="col-12">
   <p class="ap-explain">
-    Accounts with a live Stripe subscription stay on their current plan. Their owners can change
+    The list and plan counts exclude accounts in the trash. Accounts with a live Stripe subscription
+    stay on their current plan. Their owners can change
     plans in Manage billing. To change the limits for everyone on a plan, edit it on the Plans page.
   </p>
 
@@ -151,8 +152,8 @@
   {% if accounts %}
   <form method="post">
     <div class="ap-bulk">
-      <span class="ap-bulk-label">Move the ticked accounts to</span>
-      <select name="to_plan" required>
+      <label class="ap-bulk-label" for="picked-plan">Move the ticked accounts to</label>
+      <select id="picked-plan" name="to_plan" required>
         {% for plan in movable %}
         <option value="{{ plan.id }}">{{ plan.name }}</option>
         {% endfor %}

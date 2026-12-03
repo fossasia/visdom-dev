@@ -135,6 +135,8 @@ def request(db: Session, user: User) -> datetime.datetime | None:
 
 
 def final(user: User, now: datetime.datetime | None = None) -> bool:
+    if user.plot_removal_started_at is not None:
+        return True
     deadline = delete_after(user)
     return deadline is not None and deadline <= (_aware(now) or utcnow())
 
@@ -196,34 +198,62 @@ class StillNeeded(RuntimeError):
     """The account still runs a workspace other people use."""
 
 
-def remove(db: Session, user: User, reason: str, staff_id=None, staff_email=None) -> dict:
+class RemovalStarted(RuntimeError):
+    """An instance may already have removed plots, so restoration is closed."""
+
+
+def _commit_removal_state(db: Session, user: User) -> None:
+    """Persist confirmed cancellations along with the account's removal status."""
+    db.flush()
+    payments.settle_tier(db, user)
+    db.commit()
+
+
+def _prepare_removal(db: Session, user: User) -> list[Workspace]:
+    """Check workspace ownership and stop billing while the account is locked."""
+    state = standing(db, user)
+    if state["blockers"]:
+        raise StillNeeded(", ".join(ws.slug for ws, _ in state["blockers"]))
+    try:
+        payments.end_now(db, user)
+    except (payments.PaymentsDown, payments.PaymentsOff):
+        _commit_removal_state(db, user)
+        raise
+    return state["leaving_with"]
+
+
+def remove(db: Session, user: User, reason: str, staff_id=None, staff_email=None) -> dict | None:
     """Remove an account and the workspaces only it uses, for good.
 
     Refused with ``StillNeeded`` while the account is responsible for a
     workspace other people use, with ``FilesKept`` when an instance did not
     confirm that the plot files are gone, and with ``payments.PaymentsDown``
     when a paid plan could not be cancelled. Either way the account and its rows
-    stay. Files already removed for an earlier workspace stay removed, which is
-    why signing in no longer cancels once the waiting period is over.
+    stay. The first plot removal attempt is recorded before any instance is
+    contacted. A worker can then safely retry, even if the previous one died
+    before recording an answer. Returns None if another worker finished first.
     """
-    state = standing(db, user)
-    if state["blockers"]:
-        raise StillNeeded(", ".join(ws.slug for ws, _ in state["blockers"]))
+    workspaces = _prepare_removal(db, user)
+    if workspaces and user.plot_removal_started_at is None:
+        user_id = user.id
+        user.plot_removal_started_at = utcnow()
+        _commit_removal_state(db, user)
+        # Restoration is now closed. Reacquire the lock before touching any files.
+        user = lock_user(db, user_id)
+        if user is None:
+            return None
+        workspaces = _prepare_removal(db, user)
 
     freed = 0
     try:
-        payments.end_now(db, user)
-        for workspace in state["leaving_with"]:
+        for workspace in workspaces:
             freed += drop_workspace(workspace.id)["bytes"]
-    except (FilesKept, payments.PaymentsDown, payments.PaymentsOff):
-        # Keep cancellations already confirmed. No workspace rows have been changed yet.
-        db.flush()
-        payments.settle_tier(db, user)
-        db.commit()
+    except FilesKept:
+        _commit_removal_state(db, user)
         raise
 
     removed = []
-    for workspace in state["leaving_with"]:
+    for workspace in workspaces:
         db.query(WorkspaceInvite).filter(WorkspaceInvite.workspace_id == workspace.id).delete(
             synchronize_session=False
         )
@@ -268,7 +298,7 @@ def trash(db: Session, user_id, by: str | None) -> str | None:
     closed and its API keys stop working, until someone restores it. Unlike a
     deletion the holder asked for, signing in does not undo this.
     """
-    user = lock_user(db, user_id, User.trashed_at.is_(None))
+    user = lock_user(db, user_id, User.trashed_at.is_(None), User.plot_removal_started_at.is_(None))
     if user is None:
         return None
     email = user.email
@@ -288,10 +318,12 @@ def lock_trashed(db: Session, user_id) -> User | None:
 
 
 def restore(db: Session, user_id) -> str | None:
-    """Restore the previous active status and resume any self-deletion grace period."""
+    """Restore the previous status and grace period until plot removal starts."""
     user = lock_trashed(db, user_id)
     if user is None:
         return None
+    if user.plot_removal_started_at is not None:
+        raise RemovalStarted(user.email)
     email = user.email
     requested = _aware(user.deletion_requested_at)
     if requested is not None:

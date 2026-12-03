@@ -45,7 +45,7 @@ class LimitBoxes:
             boxes.append(
                 '<label class="ap-limit">'
                 f'<span class="ap-limit-name">{escape(LABELS.get(key, key))}</span>'
-                f'<input class="form-control" type="number" min="0" step="1" inputmode="numeric" '
+                '<input class="form-control" type="text" inputmode="numeric" pattern="[0-9]*" '
                 f'name="{escape(field.name)}-{escape(key)}" value="{escape(shown)}" placeholder="Unlimited">'
                 "</label>"
             )
@@ -80,12 +80,17 @@ class LimitsField(wtforms.Field):
             typed[key] = raw
             if raw == "":
                 limits[key] = None
-            elif raw.isascii() and raw.isdigit():
-                limits[key] = int(raw)
-            else:
-                problems.append(
-                    f"{LABELS.get(key, key)} must be a whole number of zero or more, or empty for unlimited."
-                )
+                continue
+            if raw.isascii() and raw.isdigit():
+                try:
+                    limits[key] = int(raw)
+                    continue
+                except ValueError:
+                    # Python limits the length of decimal strings it can convert.
+                    pass
+            problems.append(
+                f"{LABELS.get(key, key)} must be a whole number of zero or more, or empty for unlimited."
+            )
         self.typed = typed
         self.raw_data = [typed]
         if problems:

@@ -213,10 +213,12 @@ def selectable(db: Session, tier) -> bool:
     return plan is not None and plan.is_public and plan.archived_at is None
 
 
-def assignable(db: Session, tier) -> bool:
-    """Whether staff may put an account onto this tier."""
-    plan = db.get(Plan, tier) if tier else None
-    return plan is not None and plan.archived_at is None
+def assignable(db: Session, tier, *, lock=False) -> bool:
+    """Check a staff destination and optionally keep it open until the assignment commits."""
+    plans = db.query(Plan.id).filter(Plan.id == tier, Plan.archived_at.is_(None))
+    if lock:
+        plans = plans.with_for_update(read=True)
+    return plans.first() is not None
 
 
 def limit_for(db: Session, tier, resource):

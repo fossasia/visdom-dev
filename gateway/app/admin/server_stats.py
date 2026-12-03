@@ -41,7 +41,7 @@ def _disk(path="/"):
     """Return filesystem capacity, allocated bytes, and space available to the gateway."""
     try:
         stat = os.statvfs(path)
-    except OSError:
+    except (OSError, AttributeError):
         return None
     return {
         "total": stat.f_blocks * stat.f_frsize,

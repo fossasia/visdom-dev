@@ -115,6 +115,23 @@ def test_a_workspace_whose_instance_reports_no_counters_says_so(admin_client, mo
 
 
 @pytest.mark.parametrize(
+    ("metrics", "shown"),
+    [
+        ({"writes": 12}, "12 writes, pushes not reported (bytes not reported)"),
+        ({"broadcasts": 0}, "writes not reported, 0 pushes (bytes not reported)"),
+        ({"broadcast_bytes": 0}, "writes not reported, pushes not reported (0 B)"),
+    ],
+)
+def test_workspace_traffic_preserves_each_missing_counter(admin_client, monkeypatch, metrics, shown):
+    """An instance can report any one counter, including a measured zero."""
+    workspace = _workspace(admin_client.staff_db, "partial-traffic")
+    admin_client.staff_db.commit()
+    _instances_answer(monkeypatch, {str(workspace.id): metrics})
+    detail = admin_client.get(f"/admin/workspace/details/{workspace.id}")
+    assert shown in detail.text
+
+
+@pytest.mark.parametrize(
     ("metrics", "last_write", "size"),
     [({"last_active_at": None}, "never", "unknown"), ({"bytes": 0}, "unknown", "0 B")],
 )
@@ -585,6 +602,50 @@ def _pick(admin_client, to_plan, accounts, query=""):
 
 
 @pytest.mark.parametrize("picked", [False, True], ids=["whole-plan", "ticked"])
+def test_plan_moves_exclude_the_trash_but_include_suspended_accounts(admin_client, picked):
+    from app.models import AdminAction
+
+    db = admin_client.staff_db
+    active = _account(db, "active@example.com")
+    suspended = _account(db, "suspended@example.com")
+    trashed = _account(db, "trashed@example.com")
+    suspended.is_active = trashed.is_active = False
+    trashed.trashed_at = utcnow()
+    db.commit()
+
+    page = admin_client.get("/admin/plan-moves").text
+    assert trashed.email not in page
+    assert active.email in page and suspended.email in page
+    assert "Free (2)" in page
+    if picked:
+        response = _pick(admin_client, "pro", [active, suspended, trashed])
+    else:
+        response = admin_client.post(
+            "/admin/plan-moves", data={"from_plan": "free", "to_plan": "pro"}, follow_redirects=False
+        )
+    assert "Moved+2+accounts" in response.headers["location"]
+    if picked:
+        assert "1+ticked+account+is+no+longer+available" in response.headers["location"]
+    db.expire_all()
+    assert active.tier == suspended.tier == "pro"
+    assert trashed.tier == "free"
+    assert {row.row_id for row in db.query(AdminAction).filter_by(model="User")} == {
+        str(active.id), str(suspended.id)
+    }
+
+
+def test_ticked_plan_destination_has_a_label(admin_client):
+    import re
+
+    _account(admin_client.staff_db)
+    page = admin_client.get("/admin/plan-moves").text
+    label = re.search(r'<label\b[^>]*\bfor="([^"]+)"[^>]*>Move the ticked accounts to</label>', page)
+    assert label
+    matching = [tag for tag in re.findall(r"<select\b[^>]*>", page) if f'id="{label[1]}"' in tag]
+    assert len(matching) == 1 and 'name="to_plan"' in matching[0]
+
+
+@pytest.mark.parametrize("picked", [False, True], ids=["whole-plan", "ticked"])
 @pytest.mark.parametrize("has_mover", [False, True], ids=["all-subscribed", "mixed"])
 def test_bulk_plan_moves_skip_accounts_with_live_subscriptions(admin_client, picked, has_mover):
     from urllib.parse import parse_qs, urlsplit
@@ -916,7 +977,7 @@ def test_an_empty_limit_box_means_unlimited(admin_client):
     assert admin_client.staff_db.get(Plan, "roomy").limits == limits
 
 
-@pytest.mark.parametrize("typed", ["three", "-1", "1.5", "1e3"])
+@pytest.mark.parametrize("typed", ["three", "-1", "1.5", "1e3", pytest.param("9" * 4301, id="too-many-digits")])
 def test_a_limit_that_is_not_a_whole_number_is_refused(admin_client, typed):
     from app.models import Plan
 
@@ -927,6 +988,7 @@ def test_a_limit_that_is_not_a_whole_number_is_refused(admin_client, typed):
     assert refused.status_code not in (302, 303)
     assert "Workspaces must be a whole number" in refused.text
     assert 'class="ap-limits is-invalid"' in refused.text
+    assert 'type="text" inputmode="numeric"' in refused.text
     assert f'value="{typed}"' in refused.text
     admin_client.staff_db.expire_all()
     assert admin_client.staff_db.get(Plan, "typo") is None
@@ -1037,6 +1099,7 @@ def test_the_usage_page_renders_for_staff(admin_client):
     page = admin_client.get("/admin/usage")
     assert page.status_code == 200
     assert "Server" in page.text
+    assert "1-minute load per core" in page.text
     assert "This month, all workspaces" in page.text
 
 
@@ -1171,6 +1234,13 @@ def test_reserved_disk_blocks_are_neither_used_nor_available(monkeypatch, db_ses
 
     disk = usage_view.server_report(db_session)["disk"]
     assert disk == {"total": "100 KB", "used": "60.0 KB", "free": "20.0 KB", "share": 75}
+
+
+def test_disk_reading_is_optional_on_platforms_without_statvfs(monkeypatch):
+    from app.admin import server_stats
+
+    monkeypatch.delattr(server_stats.os, "statvfs", raising=False)
+    assert server_stats._disk() is None
 
 
 def test_the_disk_tile_shows_no_percentage_if_all_blocks_are_reserved(admin_client, monkeypatch):
@@ -1679,7 +1749,76 @@ def test_an_account_that_owns_a_shared_workspace_is_kept(admin_client):
     assert "notice_kind=error" in done.headers["location"]
     assert "still+owns+shared-lab" in done.headers["location"]
     db.expire_all()
-    assert db.get(User, owner.id) is not None
+    assert db.get(User, owner.id).plot_removal_started_at is None
+    assert "notice_kind=success" in _trash_post(admin_client, "restore", [owner]).headers["location"]
+
+
+@pytest.mark.parametrize("interruption", ["later workspace refused", "worker crashed", "crash before dispatch"])
+def test_started_plot_removal_prevents_restore_and_can_be_retried(admin_client, monkeypatch, interruption):
+    """A new request can see the removal attempt even after the first worker exits."""
+    from sqlalchemy import event
+
+    from app import account_deletion
+
+    db = admin_client.staff_db
+    owner = _account(db, email="partly-removed@example.com")
+    untouched = _account(db, email="untouched@example.com")
+    owner_id = owner.id
+    workspace_ids = []
+    for slug in ("first-workspace", "second-workspace"):
+        workspace = _workspace(db, slug)
+        workspace.created_by = owner_id
+        db.add(Membership(user_id=owner_id, workspace_id=workspace.id, role="admin", status="active"))
+        workspace_ids.append(workspace.id)
+    db.commit()
+    monkeypatch.setattr(account_deletion.activity, "evict_workspace", lambda *args: None)
+    _trash_post(admin_client, "trash", [owner, untouched])
+
+    attempted = []
+
+    def drop(workspace_id):
+        attempted.append(workspace_id)
+        if interruption == "worker crashed":
+            raise RuntimeError("worker died before recording a reply")
+        if workspace_id == workspace_ids[1]:
+            raise account_deletion.FilesKept("instance did not confirm")
+        return {"bytes": 512}
+
+    monkeypatch.setattr(account_deletion, "drop_workspace", drop)
+    if interruption == "crash before dispatch":
+        def crash_after_commit(session):
+            if any(isinstance(row, User) and row.plot_removal_started_at for row in session.identity_map.values()):
+                raise RuntimeError("worker died after commit")
+
+        event.listen(panel.SessionLocal, "after_commit", crash_after_commit)
+        try:
+            with pytest.raises(RuntimeError, match="worker died"):
+                _trash_post(admin_client, "delete", [owner])
+        finally:
+            event.remove(panel.SessionLocal, "after_commit", crash_after_commit)
+        assert attempted == []
+    elif interruption == "worker crashed":
+        with pytest.raises(RuntimeError, match="worker died"):
+            _trash_post(admin_client, "delete", [owner])
+        assert attempted == workspace_ids[:1]
+    else:
+        assert "notice_kind=error" in _trash_post(admin_client, "delete", [owner]).headers["location"]
+        assert attempted == workspace_ids
+
+    db.expire_all()
+    assert db.get(User, owner_id).plot_removal_started_at is not None
+    assert "Plot removal has started" in admin_client.get("/admin/account-trash").text
+    refused = _trash_post(admin_client, "restore", [owner, untouched])
+    assert "cannot+be+restored" in refused.headers["location"]
+    db.expire_all()
+    assert db.get(User, owner_id).trashed_at is not None and not db.get(User, owner_id).is_active
+    assert db.get(User, untouched.id).trashed_at is None and db.get(User, untouched.id).is_active
+
+    monkeypatch.setattr(account_deletion, "drop_workspace", lambda workspace_id: {"bytes": 0})
+    assert "notice_kind=success" in _trash_post(admin_client, "delete", [owner]).headers["location"]
+    db.expire_all()
+    assert db.get(User, owner_id) is None
+    assert all(db.get(Workspace, workspace_id) is None for workspace_id in workspace_ids)
 
 
 def test_a_trashed_account_cannot_be_switched_back_on_from_its_form(admin_client):

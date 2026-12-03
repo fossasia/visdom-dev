@@ -516,13 +516,13 @@ def _workspace_traffic(model, name):
     entry = activity.known_activity().get(str(model.id)) or {}
     writes = entry.get("writes")
     pushes = entry.get("broadcasts")
-    if writes is None and pushes is None:
+    sent = entry.get("broadcast_bytes")
+    if writes is None and pushes is None and sent is None:
         return "not reported"
-    sent = entry.get("broadcast_bytes") or 0
-    return (
-        f"{writes or 0} writes, {pushes or 0} pushes"
-        f" ({_human_bytes(sent)}) since the instances started"
-    )
+    writes_text = f"{writes} writes" if writes is not None else "writes not reported"
+    pushes_text = f"{pushes} pushes" if pushes is not None else "pushes not reported"
+    sent_text = _human_bytes(sent) if sent is not None else "bytes not reported"
+    return f"{writes_text}, {pushes_text} ({sent_text}) since the instances started"
 
 
 def _workspace_created(model, name):
@@ -1257,8 +1257,9 @@ class PlanMovesView(BaseView):
 
         db = SessionLocal()
         try:
+            listed = db.query(User).filter(User.trashed_at.is_(None))
             counts = dict(
-                db.query(User.tier, func.count(User.id)).group_by(User.tier).all()
+                listed.with_entities(User.tier, func.count(User.id)).group_by(User.tier).all()
             )
             plans = [
                 {
@@ -1269,7 +1270,6 @@ class PlanMovesView(BaseView):
                 }
                 for plan in db.query(Plan).order_by(Plan.sort_order, Plan.id).all()
             ]
-            listed = db.query(User)
             if search:
                 wanted = search.lower()
                 listed = listed.filter(
@@ -1314,10 +1314,10 @@ class PlanMovesView(BaseView):
 
         target = str(form.get("to_plan") or "").strip()
         if form.get("intent") == "move_picked":
-            picked = []
+            picked = set()
             for raw in form.getlist("row_ids"):
                 try:
-                    picked.append(uuid.UUID(str(raw)))
+                    picked.add(uuid.UUID(str(raw)))
                 except ValueError:
                     continue
             if not picked:
@@ -1335,22 +1335,23 @@ class PlanMovesView(BaseView):
             selection = User.tier == source
 
         with SessionLocal() as db:
-            if not billing.assignable(db, target):
+            selected = db.query(User).filter(selection, User.trashed_at.is_(None))
+            # Billing writers lock the owner before touching a subscription or its plan.
+            accounts = selected.order_by(User.id).with_for_update().all()
+            if not billing.assignable(db, target, lock=True):
                 return "error", f"{target} is archived or does not exist, so nobody can be put on it."
-            live = User.subscriptions.any(Subscription.status.in_(payments.LIVE))
-            accounts = (
-                db.query(User, live)
-                .filter(selection)
-                .order_by(User.id)
-                .with_for_update(of=User)
-                .all()
-            )
             if not accounts:
-                return "info", f"No account is on {source}." if source else "No ticked account was found."
+                if source:
+                    return "info", f"No account outside the trash is on {source}."
+                return "info", "No ticked account is available."
+            # This statement gets a fresh snapshot after every account lock has been granted.
+            live = User.subscriptions.any(Subscription.status.in_(payments.LIVE))
+            subscribed = {user_id for (user_id,) in selected.with_entities(User.id).filter(live)}
+            unavailable = len(picked) - len(accounts) if source is None else 0
             moved = []
             staying = skipped = 0
-            for user, subscribed in accounts:
-                if subscribed:
+            for user in accounts:
+                if user.id in subscribed:
                     skipped += 1
                 elif user.tier == target:
                     staying += 1
@@ -1364,13 +1365,16 @@ class PlanMovesView(BaseView):
                 request, "update", "User", user_id,
                 {"tier": target, "moved_from": previous, "moved_in_bulk": True},
             )
-        if staying and not moved and not skipped:
+        if staying and not moved and not skipped and not unavailable:
             return "info", f"Every ticked account was already on {target}."
         count = len(moved)
         origin = f" from {source}" if source else ""
         message = f"Moved {count} account{'' if count == 1 else 's'}{origin} to {target}."
         if staying:
             message += f" {staying} {'was' if staying == 1 else 'were'} already on it."
+        if unavailable:
+            noun = "account is" if unavailable == 1 else "accounts are"
+            message += f" {unavailable} ticked {noun} no longer available."
         if skipped:
             message += (
                 f" Skipped {skipped} account{'' if skipped == 1 else 's'} with a live Stripe subscription."
@@ -1382,10 +1386,9 @@ class PlanMovesView(BaseView):
 class AccountTrashView(BaseView):
     """Putting accounts in the trash, and emptying it by hand.
 
-    Trashing removes nothing: the account is locked out and everything it owns
-    stays where it is, so restoring puts it back exactly. Deleting for good is
-    only offered from the trash, which makes it two deliberate steps, and the
-    trash never empties itself.
+    Trashing locks the account out and keeps its data. Staff can restore it
+    until permanent deletion starts removing plot files. The trash never
+    empties itself.
     """
 
     name = "Account trash"
@@ -1425,7 +1428,7 @@ class AccountTrashView(BaseView):
 
         db = SessionLocal()
         try:
-            listed = db.query(User).filter(User.trashed_at.is_(None))
+            listed = db.query(User).filter(User.trashed_at.is_(None), User.plot_removal_started_at.is_(None))
             if search:
                 wanted = search.lower()
                 listed = listed.filter(
@@ -1455,6 +1458,7 @@ class AccountTrashView(BaseView):
                         "email": user.email,
                         "when": user.trashed_at.strftime("%Y-%m-%d %H:%M"),
                         "by": user.trashed_by or "unknown",
+                        "removal_started": user.plot_removal_started_at is not None,
                         "deletion_pending": user.deletion_requested_at is not None,
                         "deletion_due": account_deletion.final(user, user.trashed_at),
                         "goes_with": [ws.slug for ws in state["leaving_with"]],
@@ -1516,22 +1520,32 @@ class AccountTrashView(BaseView):
         for user_id, email in moved:
             _record_action(request, "update", "User", user_id, {"trashed": True, "email": email})
         if not moved:
-            return "info", "Those accounts were already in the trash."
+            return "info", "None of those accounts could be moved to the trash."
         return "success", f"Moved {self._counted(len(moved))} to the trash. Nothing was deleted."
 
     def _restore(self, request: Request, picked):
-        """Restore only accounts that are still in the trash when their turn comes."""
+        """Restore untouched accounts and report any whose files may already be gone."""
         db = SessionLocal()
         try:
-            back = []
+            back, blocked = [], []
             for user_id in picked:
-                email = account_deletion.restore(db, user_id)
+                try:
+                    email = account_deletion.restore(db, user_id)
+                except account_deletion.RemovalStarted as exc:
+                    db.rollback()
+                    blocked.append(str(exc))
+                    continue
                 if email is not None:
                     back.append((str(user_id), email))
         finally:
             db.close()
         for user_id, email in back:
             _record_action(request, "update", "User", user_id, {"trashed": False, "email": email})
+        if blocked:
+            message = f"Plot removal has started for {', '.join(blocked)}. These accounts cannot be restored."
+            if back:
+                return "info", f"Restored {self._counted(len(back))}. {message}"
+            return "error", message
         if not back:
             return "info", "None of those accounts was in the trash."
         return "success", f"Restored {self._counted(len(back))}."
@@ -1553,16 +1567,17 @@ class AccountTrashView(BaseView):
                     continue
                 email = user.email
                 try:
-                    account_deletion.remove(
+                    result = account_deletion.remove(
                         db, user, "deleted from the trash by staff", staff_id, staff_email
                     )
-                    gone += 1
+                    if result is not None:
+                        gone += 1
                 except account_deletion.StillNeeded as exc:
                     db.rollback()
                     stayed.append(f"{email} still owns {exc}, which other people use")
                 except activity.FilesKept:
                     db.rollback()
-                    stayed.append(f"{email}: its plot files could not be removed, try again")
+                    stayed.append(f"{email}: plot removal did not finish, retry Delete for good")
                 except (payments.PaymentsDown, payments.PaymentsOff):
                     db.rollback()
                     stayed.append(f"{email}: its paid plan could not be cancelled, try again")
@@ -1570,7 +1585,7 @@ class AccountTrashView(BaseView):
             db.close()
         if not gone and not stayed:
             return "error", "Only accounts in the trash can be deleted for good."
-        message = f"Deleted {self._counted(gone)} for good." if gone else "Nothing was deleted."
+        message = f"Deleted {self._counted(gone)} for good." if gone else "No account was deleted."
         if stayed:
             message += " Kept: " + "; ".join(stayed) + "."
         return ("success" if gone and not stayed else "info" if gone else "error"), message

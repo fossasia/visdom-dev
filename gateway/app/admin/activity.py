@@ -414,7 +414,7 @@ def _closed(answer: dict | None) -> int:
 
 
 class FilesKept(RuntimeError):
-    """Some instance did not confirm it let go of a workspace, so its files stay."""
+    """An instance did not confirm removing a workspace's files."""
 
 
 def drop_workspace(workspace_id, timeout: float | None = None) -> dict:
@@ -422,8 +422,8 @@ def drop_workspace(workspace_id, timeout: float | None = None) -> dict:
 
     Every instance has to answer. One that holds the workspace in memory and
     misses the call could write a file back after another has removed the
-    directory, so a silent instance stops the removal instead of letting it
-    half happen. The caller keeps the rows and tries again later.
+    directory. A missing reply leaves the result uncertain even if another
+    instance has already removed files. The caller keeps the rows for a retry.
 
     With no instances configured there is nothing to ask and nothing on disk.
     """
@@ -441,8 +441,7 @@ def drop_workspace(workspace_id, timeout: float | None = None) -> dict:
     silent = [address for address, answer in zip(addresses, answers, strict=True) if answer is None]
     if silent:
         raise FilesKept(
-            "The plot files could not be removed because "
-            f"{', '.join(silent)} did not answer. Nothing was deleted; try again."
+            f"{', '.join(silent)} did not confirm plot removal. Retry to finish."
         )
     for answer in answers:
         if answer.get("removed"):

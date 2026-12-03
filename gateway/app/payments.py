@@ -213,16 +213,18 @@ def sync(db: Session, subscription_id: str) -> Subscription | None:
 
 
 def _owner(db: Session, found: dict) -> User | None:
+    """Lock and reload the owner before changing its subscription or tier."""
     customer = found.get("customer")
     if isinstance(customer, dict):
         customer = customer.get("id")
     user = None
+    owners = db.query(User).with_for_update().populate_existing()
     if customer:
-        user = db.query(User).filter(User.stripe_customer_id == customer).first()
+        user = owners.filter(User.stripe_customer_id == customer).first()
     if user is None:
         user_id = (found.get("metadata") or {}).get("user_id")
         try:
-            user = db.get(User, uuid.UUID(str(user_id))) if user_id else None
+            user = owners.filter(User.id == uuid.UUID(str(user_id))).one_or_none() if user_id else None
         except (TypeError, ValueError):
             user = None
         if user is not None and user.stripe_customer_id not in (None, customer):

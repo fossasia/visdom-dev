@@ -77,7 +77,7 @@
   <h2 class="ap-usage-heading">Server</h2>
   <div class="ap-usage-grid">
     {% set tiles = [
-      ("CPU", server.load_share, "%s%%" % server.load_share if server.load_share is not none else "n/a",
+      ("1-minute load per core", server.load_share, "%s%%" % server.load_share if server.load_share is not none else "n/a",
        "load %s across %s cores" % (server.load, server.cpus) if server.load is not none else "%s cores" % server.cpus),
       ("Memory", server.memory.share if server.memory else none,
        "%s%%" % server.memory.share if server.memory else "n/a",

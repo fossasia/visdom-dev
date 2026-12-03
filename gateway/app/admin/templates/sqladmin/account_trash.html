@@ -65,11 +65,12 @@
 <div class="col-12">
   <h2 class="ap-trash-title">In the trash</h2>
   <p class="ap-explain">
-    A trashed account cannot sign in and its API keys do not work, but nothing it owns has been
-    removed. Open clients in its workspaces are asked to reconnect, including other members.
+    Moving an account to the trash keeps its data and blocks sign-in and API keys.
+    Open clients in its workspaces are asked to reconnect, including other members.
+    Bulk plan moves skip accounts in the trash.
     Restoring keeps an existing suspension and resumes the time left on any deletion
     the holder requested. Older entries with no saved account status stay suspended on restore.
-    Accounts stay in the trash until staff act.
+    Once permanent deletion starts removing plot files, staff can only retry deletion.
   </p>
 
   {% if trashed %}
@@ -103,7 +104,9 @@
               aria-label="Tick {{ account.email }}"></td>
             <td>
               {{ account.email }}
-              {% if account.deletion_due %}
+              {% if account.removal_started %}
+              <div>Plot removal has started. This account cannot be restored.</div>
+              {% elif account.deletion_due %}
               <div>Already due for deletion on restore</div>
               {% elif account.deletion_pending %}
               <div>Deletion grace period resumes on restore</div>

@@ -22,6 +22,7 @@ from sqlalchemy.orm import joinedload
 
 from app import account_deletion
 from app.admin import activity
+from app.dependencies import STALE_KEY_DAYS
 from app.models import (
     AdminAction,
     APIKey,
@@ -32,8 +33,6 @@ from app.models import (
     WorkspaceInvite,
     utcnow,
 )
-
-STALE_KEY_DAYS = 90
 
 NOTICE_DAYS = 30
 AUTOMATIC = "automatic"
