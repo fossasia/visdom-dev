@@ -4,6 +4,8 @@ import { Building2, Check, Plus, Search, Star, X } from 'lucide-react';
 import { api, useAuth } from '../../context/AuthContext';
 import { readScoped, writeScoped } from '../../utils/storage';
 import { invalidate } from '../../utils/requestCache';
+import { parseApiError } from '../../utils/helpers';
+import { useToast } from '../toast/useToast';
 import ModalPortal from '../ModalPortal';
 import CreateWorkspaceModal from './CreateWorkspaceModal';
 
@@ -36,7 +38,9 @@ const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, 
   const [query, setQuery] = useState('');
   const [section, setSection] = useState('recent');
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [starringIds, setStarringIds] = useState({});
   const { user } = useAuth();
+  const toast = useToast();
   const [recentIds] = useState(() => getRecentIds(user?.id));
 
   const sectioned = useMemo(() => {
@@ -62,14 +66,21 @@ const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, 
     onClose();
   };
 
-  const handleToggleStar = async (e, workspace) => {
-    e.stopPropagation();
+  const handleToggleStar = async (workspace) => {
+    if (starringIds[workspace.id]) return;
+    setStarringIds((prev) => ({ ...prev, [workspace.id]: true }));
     try {
       const response = await api.patch(`/workspaces/${workspace.id}/star`, { starred: !workspace.starred });
       invalidate('/workspaces');
       onWorkspaceUpdated(response.data);
     } catch (err) {
-      console.error('Failed to update starred workspace', err);
+      toast.error(parseApiError(err, 'Failed to update starred workspace.'));
+    } finally {
+      setStarringIds((prev) => {
+        const next = { ...prev };
+        delete next[workspace.id];
+        return next;
+      });
     }
   };
 
@@ -88,7 +99,7 @@ const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, 
             <Plus size={14} />
             New Workspace
           </button>
-          <button className="gc-modal-close" onClick={onClose} type="button">
+          <button className="gc-modal-close" onClick={onClose} type="button" aria-label="Close">
             <X size={16} />
           </button>
         </div>
@@ -135,37 +146,42 @@ const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, 
           filtered.map((ws) => {
             const isActive = activeWorkspace?.id === ws.id;
             return (
-              <button
+              <div
                 key={ws.id}
-                type="button"
-                onClick={() => handleSwitch(ws)}
-                className={`gc-ws-select-row ${isActive ? 'active' : ''}`}
+                className={`gc-ws-select-row gc-ws-select-item ${isActive ? 'active' : ''}`}
               >
-                <span className="gc-flex-row-gap-sm-min-w">
-                  <Building2 size={14} className="gc-shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => handleSwitch(ws)}
+                  className="gc-ws-select-main gc-flex-row-gap-sm-min-w"
+                >
+                  <Building2 size={14} className="gc-shrink-0" aria-hidden="true" />
                   <span className="gc-min-w-0">
-                    <div className="gc-ws-item-name gc-truncate">
+                    <span className="gc-ws-item-name gc-truncate gc-block">
                       {ws.name}
-                    </div>
-                    <div className="gc-ws-item-slug gc-truncate">
+                    </span>
+                    {' '}
+                    <span className="gc-ws-item-slug gc-truncate gc-block">
                       {ws.slug} <span className="gc-font-mono">· {ws.id}</span>
-                    </div>
+                    </span>
                   </span>
-                </span>
+                </button>
 
-                <span className="gc-flex-row-gap-sm-min-w gc-shrink-0">
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    onClick={(e) => handleToggleStar(e, ws)}
+                <div className="gc-ws-select-actions">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleStar(ws)}
+                    disabled={Boolean(starringIds[ws.id])}
+                    aria-label={ws.starred ? `Unstar ${ws.name}` : `Star ${ws.name}`}
+                    aria-pressed={Boolean(ws.starred)}
                     title={ws.starred ? 'Unstar workspace' : 'Star workspace'}
-                    className={ws.starred ? 'gc-text-star-active' : 'gc-text-star-inactive'}
+                    className={`gc-ws-select-star ${ws.starred ? 'gc-text-star-active' : 'gc-text-star-inactive'}`}
                   >
-                    <Star size={15} fill={ws.starred ? '#f59e0b' : 'none'} />
-                  </span>
-                  {isActive && <Check size={15} className="gc-text-blue" />}
-                </span>
-              </button>
+                    <Star size={15} fill={ws.starred ? '#f59e0b' : 'none'} aria-hidden="true" />
+                  </button>
+                  {isActive && <Check size={15} className="gc-text-blue" aria-hidden="true" />}
+                </div>
+              </div>
             );
           })
         )}

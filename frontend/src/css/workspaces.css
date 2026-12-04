@@ -404,3 +404,47 @@
   font-size: 12.5px;
   word-break: break-all;
 }
+
+.gc-block {
+  display: block;
+}
+
+.gc-ws-select-item {
+  padding: 0;
+  cursor: default;
+  gap: 0;
+}
+
+.gc-ws-select-main {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 0 10px 12px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.gc-ws-select-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 10px;
+  flex-shrink: 0;
+}
+
+.gc-ws-select-star {
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.gc-ws-select-star:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
