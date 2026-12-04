@@ -185,6 +185,18 @@ describe('KeysTab', () => {
       expect(mocks.api.post).not.toHaveBeenCalled();
     });
 
+    it('blocks key creation when custom expiration date is missing or invalid', async () => {
+      const user = userEvent.setup();
+      listReturns([]);
+      renderTab();
+
+      await user.selectOptions(screen.getByRole('combobox'), 'custom');
+      await generate(user);
+
+      expect(screen.getByText(/Enter a valid expiration date/)).toBeInTheDocument();
+      expect(mocks.api.post).not.toHaveBeenCalled();
+    });
+
     it('restricts a key to the workspaces picked', async () => {
       const user = userEvent.setup();
       listReturns([]);
