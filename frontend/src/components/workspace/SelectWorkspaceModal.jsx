@@ -1,11 +1,8 @@
 /* Copyright 2017-present, The Visdom Authors */
 import { useMemo, useState } from 'react';
 import { Building2, Check, Plus, Search, Star, X } from 'lucide-react';
-import { api, useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/AuthContext';
 import { readScoped, writeScoped } from '../../utils/storage';
-import { invalidate } from '../../utils/requestCache';
-import { parseApiError } from '../../utils/helpers';
-import { useToast } from '../toast/useToast';
 import ModalPortal from '../ModalPortal';
 import CreateWorkspaceModal from './CreateWorkspaceModal';
 
@@ -34,13 +31,19 @@ const SECTIONS = [
   { id: 'all', label: 'All' },
 ];
 
-const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, onCreated, onWorkspaceUpdated }) => {
+const SelectWorkspaceModal = ({
+  workspaces,
+  activeWorkspace,
+  onClose,
+  onSwitch,
+  onCreated,
+  starringIds = {},
+  onToggleStar,
+}) => {
   const [query, setQuery] = useState('');
   const [section, setSection] = useState('recent');
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [starringIds, setStarringIds] = useState({});
   const { user } = useAuth();
-  const toast = useToast();
   const [recentIds] = useState(() => getRecentIds(user?.id));
 
   const sectioned = useMemo(() => {
@@ -64,24 +67,6 @@ const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, 
     pushRecentId(user?.id, workspace.id);
     onSwitch(workspace);
     onClose();
-  };
-
-  const handleToggleStar = async (workspace) => {
-    if (starringIds[workspace.id]) return;
-    setStarringIds((prev) => ({ ...prev, [workspace.id]: true }));
-    try {
-      const response = await api.patch(`/workspaces/${workspace.id}/star`, { starred: !workspace.starred });
-      invalidate('/workspaces');
-      onWorkspaceUpdated(response.data);
-    } catch (err) {
-      toast.error(parseApiError(err, 'Failed to update starred workspace.'));
-    } finally {
-      setStarringIds((prev) => {
-        const next = { ...prev };
-        delete next[workspace.id];
-        return next;
-      });
-    }
   };
 
   const handleCreated = (workspace) => {
@@ -145,6 +130,7 @@ const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, 
         ) : (
           filtered.map((ws) => {
             const isActive = activeWorkspace?.id === ws.id;
+            const isStarring = Boolean(starringIds[ws.id]);
             return (
               <div
                 key={ws.id}
@@ -170,8 +156,10 @@ const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, 
                 <div className="gc-ws-select-actions">
                   <button
                     type="button"
-                    onClick={() => handleToggleStar(ws)}
-                    disabled={Boolean(starringIds[ws.id])}
+                    onClick={() => {
+                      if (!isStarring) onToggleStar?.(ws);
+                    }}
+                    aria-disabled={isStarring ? 'true' : undefined}
                     aria-label={ws.starred ? `Unstar ${ws.name}` : `Star ${ws.name}`}
                     aria-pressed={Boolean(ws.starred)}
                     title={ws.starred ? 'Unstar workspace' : 'Star workspace'}

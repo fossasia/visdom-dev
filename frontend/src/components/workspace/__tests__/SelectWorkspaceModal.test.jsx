@@ -1,28 +1,16 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SelectWorkspaceModal from '../SelectWorkspaceModal';
 import { readScoped, writeScoped } from '../../../utils/storage';
 
 const mocks = vi.hoisted(() => ({
-  api: { patch: vi.fn() },
   auth: { user: { id: 'user-1' } },
-  invalidate: vi.fn(),
-  toast: { error: vi.fn(), success: vi.fn() },
 }));
 
 vi.mock('../../../context/AuthContext', () => ({
-  api: mocks.api,
   useAuth: () => mocks.auth,
-}));
-
-vi.mock('../../../utils/requestCache', () => ({
-  invalidate: mocks.invalidate,
-}));
-
-vi.mock('../../toast/useToast', () => ({
-  useToast: () => mocks.toast,
 }));
 
 vi.mock('../CreateWorkspaceModal', () => ({
@@ -51,7 +39,8 @@ const renderModal = (props = {}) => {
     onClose: vi.fn(),
     onSwitch: vi.fn(),
     onCreated: vi.fn(),
-    onWorkspaceUpdated: vi.fn(),
+    starringIds: {},
+    onToggleStar: vi.fn(),
   };
   const merged = { ...defaults, ...props };
   return { ...render(<SelectWorkspaceModal {...merged} />), props: merged };
@@ -85,6 +74,7 @@ describe('SelectWorkspaceModal', () => {
     expect(alphaSwitch.contains(alphaStar)).toBe(false);
     expect(alphaStar).toHaveAttribute('aria-pressed', 'true');
     expect(betaStar).toHaveAttribute('aria-pressed', 'false');
+    expect(betaStar).not.toHaveAttribute('aria-disabled');
     expect(alphaSwitch.closest('.gc-ws-select-row')).toHaveClass('active');
   });
 
@@ -182,59 +172,43 @@ describe('SelectWorkspaceModal', () => {
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('toggles star via click and keyboard without switching workspace, and guards in-flight requests', async () => {
+  it('forwards star toggles on click, Enter, and Space without switching workspace', async () => {
     const user = userEvent.setup();
-    let resolvePatch;
-    mocks.api.patch.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolvePatch = resolve;
-        })
-    );
-    const updatedBeta = { ...WORKSPACES[1], starred: true };
-    const { props } = renderModal();
-
-    const betaStar = screen.getByRole('button', { name: 'Star Beta Lab' });
-    await user.click(betaStar);
-    expect(betaStar).toBeDisabled();
-    await user.click(betaStar);
-
-    expect(mocks.api.patch).toHaveBeenCalledTimes(1);
-    expect(mocks.api.patch).toHaveBeenCalledWith('/workspaces/ws-2/star', { starred: true });
-
-    resolvePatch({ data: updatedBeta });
-    await waitFor(() => expect(props.onWorkspaceUpdated).toHaveBeenCalledWith(updatedBeta));
-    expect(mocks.invalidate).toHaveBeenCalledWith('/workspaces');
-    expect(props.onSwitch).not.toHaveBeenCalled();
-    expect(props.onClose).not.toHaveBeenCalled();
-
-    const updatedAlpha = { ...WORKSPACES[0], starred: false };
-    mocks.api.patch.mockResolvedValueOnce({ data: updatedAlpha });
-    const alphaStar = screen.getByRole('button', { name: 'Unstar Alpha Team' });
-    alphaStar.focus();
-    await user.keyboard('{Enter}');
-
-    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith('/workspaces/ws-1/star', { starred: false }));
-    expect(props.onWorkspaceUpdated).toHaveBeenCalledWith(updatedAlpha);
-    expect(props.onSwitch).not.toHaveBeenCalled();
-  });
-
-  it('surfaces star toggle API errors via toast without calling onWorkspaceUpdated', async () => {
-    const user = userEvent.setup();
-    mocks.api.patch.mockRejectedValueOnce({ response: { data: { detail: 'Permission denied' } } });
     const { props } = renderModal();
 
     await user.click(screen.getByRole('button', { name: 'Star Beta Lab' }));
+    expect(props.onToggleStar).toHaveBeenCalledWith(WORKSPACES[1]);
 
-    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Permission denied'));
-    expect(props.onWorkspaceUpdated).not.toHaveBeenCalled();
-    expect(mocks.invalidate).not.toHaveBeenCalled();
+    const alphaStar = screen.getByRole('button', { name: 'Unstar Alpha Team' });
+    alphaStar.focus();
+    await user.keyboard('{Enter}');
+    expect(props.onToggleStar).toHaveBeenCalledWith(WORKSPACES[0]);
 
-    mocks.api.patch.mockRejectedValueOnce({});
-    await user.click(screen.getByRole('button', { name: 'Unstar Alpha Team' }));
+    const researchStar = screen.getByRole('button', { name: 'Star Research Org' });
+    researchStar.focus();
+    await user.keyboard(' ');
+    expect(props.onToggleStar).toHaveBeenCalledWith(WORKSPACES[2]);
 
-    await waitFor(() =>
-      expect(mocks.toast.error).toHaveBeenCalledWith('Failed to update starred workspace.')
-    );
+    expect(props.onSwitch).not.toHaveBeenCalled();
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
+  it('keeps pending star buttons focusable via aria-disabled and blocks repeat activation', async () => {
+    const user = userEvent.setup();
+    const { props } = renderModal({ starringIds: { 'ws-2': true } });
+
+    const betaStar = screen.getByRole('button', { name: 'Star Beta Lab' });
+    expect(betaStar).not.toBeDisabled();
+    expect(betaStar).toHaveAttribute('aria-disabled', 'true');
+
+    betaStar.focus();
+    expect(betaStar).toHaveFocus();
+
+    await user.click(betaStar);
+    await user.keyboard('{Enter}');
+    await user.keyboard(' ');
+
+    expect(props.onToggleStar).not.toHaveBeenCalled();
+    expect(betaStar).toHaveFocus();
   });
 });

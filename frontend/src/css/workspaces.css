@@ -444,7 +444,7 @@
   cursor: pointer;
 }
 
-.gc-ws-select-star:disabled {
+.gc-ws-select-star[aria-disabled='true'] {
   cursor: wait;
   opacity: 0.6;
 }
