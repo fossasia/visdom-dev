@@ -22,16 +22,18 @@ const SharedLinksTab = ({ workspaceId, isAdmin }) => {
   const [inviteEmail, setInviteEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [copiedId, setCopiedId] = useState(null);
 
-  const fetchLinks = useCallback(async () => {
+  const fetchLinks = useCallback(async (force = false) => {
     const key = `/workspaces/${workspaceId}/share`;
     setLoading(true);
+    setLoadError('');
     try {
-      const data = await cachedGet(key, () => api.get(key).then((res) => res.data));
+      const data = await cachedGet(key, () => api.get(key).then((res) => res.data), { force });
       setLinks(data);
     } catch (err) {
-      console.error('Error fetching shared links', err);
+      setLoadError(parseApiError(err, 'Failed to load shared links.'));
     } finally {
       setLoading(false);
     }
@@ -182,6 +184,13 @@ fetchLinks();
 
       {loading ? (
         <div className="gc-empty">Loading shared links...</div>
+      ) : loadError ? (
+        <div className="gc-form-error gc-flex-row-center" role="alert">
+          <span>{loadError}</span>
+          <button className="gc-btn" onClick={() => fetchLinks(true)} type="button">
+            Retry
+          </button>
+        </div>
       ) : links.length === 0 ? (
         <div className="gc-empty">No active share links for this workspace.</div>
       ) : (

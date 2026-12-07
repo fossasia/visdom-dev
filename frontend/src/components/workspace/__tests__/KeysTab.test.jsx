@@ -111,6 +111,22 @@ describe('KeysTab', () => {
       await screen.findByText('laptop');
       expect(newKeyBox()).toBeNull();
     });
+
+    it('shows an inline error with retry instead of the empty state when initial fetch fails', async () => {
+      const user = userEvent.setup();
+      mocks.api.get.mockRejectedValueOnce({ response: { data: { detail: 'Keys service unavailable' } } });
+      mocks.api.get.mockResolvedValueOnce({ data: [ORG_KEY] });
+      renderTab();
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('Keys service unavailable');
+      expect(screen.queryByText('No API keys generated yet.')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+      expect(await screen.findByText('laptop')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
   });
 
   describe('making a key', () => {

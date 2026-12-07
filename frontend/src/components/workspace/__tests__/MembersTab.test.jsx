@@ -518,4 +518,28 @@ describe('MembersTab', () => {
         expect(mockDelete).not.toHaveBeenCalled();
         expect(screen.getByText('member@example.com')).toBeInTheDocument();
     });
+
+    it('shows an inline error with retry instead of the empty state when initial fetch fails', async () => {
+        const user = userEvent.setup();
+        mockGet.mockRejectedValueOnce({ response: { data: { detail: 'Forbidden' } } });
+        mockGet.mockResolvedValueOnce({ data: members });
+
+        render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('Forbidden');
+        expect(screen.queryByText('No members in this workspace yet.')).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+        expect(await screen.findByText('member@example.com')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
 });

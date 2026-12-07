@@ -11,18 +11,20 @@ import { ROLE_BADGE, parseApiError } from '../../utils/helpers';
 const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChanged }) => {
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showInvite, setShowInvite] = useState(false);
   const confirm = useConfirm();
   const toast = useToast();
 
-  const fetchMembers = useCallback(async () => {
+  const fetchMembers = useCallback(async (force = false) => {
     const key = `/workspaces/${workspaceId}/members`;
     setLoading(true);
+    setLoadError('');
     try {
-      const data = await cachedGet(key, () => api.get(key).then((res) => res.data));
+      const data = await cachedGet(key, () => api.get(key).then((res) => res.data), { force });
       setMembers(data);
     } catch (err) {
-      console.error('Error fetching members', err);
+      setLoadError(parseApiError(err, 'Failed to load members.'));
     } finally {
       setLoading(false);
     }
@@ -142,6 +144,13 @@ fetchMembers();
 
       {loading ? (
         <div className="gc-empty">Loading members...</div>
+      ) : loadError ? (
+        <div className="gc-form-error gc-flex-row-center" role="alert">
+          <span>{loadError}</span>
+          <button className="gc-btn" onClick={() => fetchMembers(true)} type="button">
+            Retry
+          </button>
+        </div>
       ) : members.length === 0 ? (
         <div className="gc-empty">No members in this workspace yet.</div>
       ) : (

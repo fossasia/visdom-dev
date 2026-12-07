@@ -23,13 +23,15 @@ const KeysTab = ({ workspaces = [], activeWorkspace = null }) => {
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   const fetchKeys = useCallback(async (force = false) => {
+    setLoadError('');
     try {
       const data = await cachedGet('/keys', () => api.get('/keys').then((res) => res.data), { force });
       setKeys(data);
     } catch (err) {
-      console.error('Error fetching API keys', err);
+      setLoadError(parseApiError(err, 'Failed to load API keys.'));
     }
   }, []);
 
@@ -313,7 +315,14 @@ fetchKeys();
           </span>
         </div>
 
-        {keys.length === 0 ? (
+        {loadError ? (
+          <div className="gc-form-error gc-flex-row-center" role="alert">
+            <span>{loadError}</span>
+            <button className="gc-btn" onClick={() => fetchKeys(true)} type="button">
+              Retry
+            </button>
+          </div>
+        ) : keys.length === 0 ? (
           <div className="gc-empty">No API keys generated yet.</div>
         ) : (
           <div>
