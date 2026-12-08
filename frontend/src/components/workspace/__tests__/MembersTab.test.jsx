@@ -518,4 +518,153 @@ describe('MembersTab', () => {
         expect(mockDelete).not.toHaveBeenCalled();
         expect(screen.getByText('member@example.com')).toBeInTheDocument();
     });
+
+    it('shows an inline error with retry instead of the empty state when initial fetch fails', async () => {
+        const user = userEvent.setup();
+        mockGet.mockRejectedValueOnce({ response: { data: { detail: 'Forbidden' } } });
+        mockGet.mockResolvedValueOnce({ data: members });
+
+        render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('Forbidden');
+        expect(screen.queryByText('No members in this workspace yet.')).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+        expect(await screen.findByText('member@example.com')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('ignores a stale workspace fetch failure after switching workspaces', async () => {
+        let rejectFirstWorkspace;
+        mockGet.mockImplementationOnce(() => new Promise((_, rej) => { rejectFirstWorkspace = rej; }));
+        mockGet.mockResolvedValueOnce({ data: members });
+
+        const { rerender } = render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        rerender(
+            <MembersTab
+                workspaceId="workspace-2"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByText('member@example.com')).toBeInTheDocument();
+
+        rejectFirstWorkspace({ response: { data: { detail: 'Workspace 1 failed' } } });
+        await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+        expect(screen.getByText('member@example.com')).toBeInTheDocument();
+    });
+
+    it('shows newly invited members even if initial load failed and ignores stale retry response', async () => {
+        const user = userEvent.setup();
+        let resolveRetry;
+        mockGet.mockRejectedValueOnce({ response: { data: { detail: 'Initial load failed' } } });
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveRetry = res; }));
+
+        render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Initial load failed');
+
+        await user.click(screen.getByRole('button', { name: 'Retry' }));
+        await user.click(screen.getByRole('button', { name: 'Invite' }));
+        await user.click(screen.getByRole('button', { name: 'Simulate invitation' }));
+
+        expect(await screen.findByText('new@example.com')).toBeInTheDocument();
+
+        resolveRetry({ data: [] });
+        await waitFor(() => expect(screen.getByText('new@example.com')).toBeInTheDocument());
+    });
+
+    it('reconciles in-flight initial GET results with an earlier invitation and clears loading', async () => {
+        const user = userEvent.setup();
+        let resolveInitial;
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveInitial = res; }));
+
+        render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        await user.click(screen.getByRole('button', { name: 'Invite' }));
+        await user.click(screen.getByRole('button', { name: 'Simulate invitation' }));
+        expect(await screen.findByText('new@example.com')).toBeInTheDocument();
+
+        resolveInitial({ data: [members[0]] });
+
+        expect(await screen.findByText(/owner@example\.com/)).toBeInTheDocument();
+        expect(screen.getByText('new@example.com')).toBeInTheDocument();
+        expect(screen.queryByText('Loading members...')).not.toBeInTheDocument();
+    });
+
+    it('hides previous workspace members when switching workspaces and ignores cross-workspace mutation completion', async () => {
+        const user = userEvent.setup();
+        let resolveRoleUpdate;
+        let resolveWorkspace2;
+        mockGet.mockResolvedValueOnce({ data: members });
+        mockPut.mockImplementationOnce(() => new Promise((res) => { resolveRoleUpdate = res; }));
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveWorkspace2 = res; }));
+
+        const { rerender } = render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByText('member@example.com')).toBeInTheDocument();
+
+        const roleSelect = screen.getByRole('combobox');
+        await user.selectOptions(roleSelect, 'viewer');
+
+        rerender(
+            <MembersTab
+                workspaceId="workspace-2"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(screen.getByText('Loading members...')).toBeInTheDocument();
+        expect(screen.queryByText('member@example.com')).not.toBeInTheDocument();
+
+        resolveRoleUpdate({ data: { ...members[1], role: 'viewer' } });
+        await waitFor(() => expect(mockInvalidate).toHaveBeenCalledWith('/workspaces/workspace-1/members'));
+        expect(screen.queryByText('member@example.com')).not.toBeInTheDocument();
+
+        resolveWorkspace2({ data: [{ user_id: 'user-9', email: 'ws2@example.com', role: 'admin', status: 'active' }] });
+        expect(await screen.findByText('ws2@example.com')).toBeInTheDocument();
+        expect(screen.queryByText('Loading members...')).not.toBeInTheDocument();
+    });
 });
