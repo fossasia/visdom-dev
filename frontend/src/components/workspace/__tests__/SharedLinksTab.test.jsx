@@ -85,4 +85,61 @@ describe('SharedLinksTab initial fetch errors', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     expect(screen.getByText(/\/share\/ws2-link/)).toBeInTheDocument();
   });
+
+  it('completes loading when a link is created and revoked while initial fetch is in flight', async () => {
+    const user = userEvent.setup();
+    let resolveInitial;
+    mocks.api.get.mockImplementationOnce(() => new Promise((res) => { resolveInitial = res; }));
+    mocks.api.post.mockResolvedValueOnce({
+      data: { id: 'created-link', role: 'member', expires_at: null, has_password: false, invite_email: null },
+    });
+    mocks.confirm.mockResolvedValueOnce(true);
+    mocks.api.delete.mockResolvedValueOnce({});
+
+    render(<SharedLinksTab workspaceId="ws-1" isAdmin />);
+
+    await user.click(screen.getByRole('button', { name: 'Generate Link' }));
+    expect(await screen.findByText(/\/share\/created-link/)).toBeInTheDocument();
+
+    resolveInitial({
+      data: [{ id: 'existing-link', role: 'viewer', expires_at: null, has_password: false, invite_email: null }],
+    });
+    expect(await screen.findByText(/\/share\/existing-link/)).toBeInTheDocument();
+    expect(screen.getByText(/\/share\/created-link/)).toBeInTheDocument();
+
+    await user.click(screen.getAllByTitle('Revoke link')[1]);
+    await waitFor(() => expect(screen.queryByText(/\/share\/created-link/)).not.toBeInTheDocument());
+    expect(screen.queryByText('Loading shared links...')).not.toBeInTheDocument();
+  });
+
+  it('clears previous workspace links on workspace switch and isolates cross-workspace revoke completion', async () => {
+    const user = userEvent.setup();
+    let resolveRevoke;
+    let resolveWorkspace2;
+    mocks.api.get.mockResolvedValueOnce({
+      data: [{ id: 'ws1-link', role: 'viewer', expires_at: null, has_password: false, invite_email: null }],
+    });
+    mocks.confirm.mockResolvedValueOnce(true);
+    mocks.api.delete.mockImplementationOnce(() => new Promise((res) => { resolveRevoke = res; }));
+    mocks.api.get.mockImplementationOnce(() => new Promise((res) => { resolveWorkspace2 = res; }));
+
+    const { rerender } = render(<SharedLinksTab workspaceId="ws-1" isAdmin />);
+    expect(await screen.findByText(/\/share\/ws1-link/)).toBeInTheDocument();
+
+    await user.click(screen.getByTitle('Revoke link'));
+    await waitFor(() => expect(mocks.api.delete).toHaveBeenCalledWith('/workspaces/share/ws1-link'));
+
+    rerender(<SharedLinksTab workspaceId="ws-2" isAdmin />);
+    expect(screen.getByText('Loading shared links...')).toBeInTheDocument();
+    expect(screen.queryByText(/\/share\/ws1-link/)).not.toBeInTheDocument();
+
+    resolveRevoke({});
+    await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith('Share link revoked.'));
+
+    resolveWorkspace2({
+      data: [{ id: 'ws2-link', role: 'admin', expires_at: null, has_password: false, invite_email: null }],
+    });
+    expect(await screen.findByText(/\/share\/ws2-link/)).toBeInTheDocument();
+    expect(screen.queryByText('Loading shared links...')).not.toBeInTheDocument();
+  });
 });

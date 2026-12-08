@@ -599,4 +599,72 @@ describe('MembersTab', () => {
         resolveRetry({ data: [] });
         await waitFor(() => expect(screen.getByText('new@example.com')).toBeInTheDocument());
     });
+
+    it('reconciles in-flight initial GET results with an earlier invitation and clears loading', async () => {
+        const user = userEvent.setup();
+        let resolveInitial;
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveInitial = res; }));
+
+        render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        await user.click(screen.getByRole('button', { name: 'Invite' }));
+        await user.click(screen.getByRole('button', { name: 'Simulate invitation' }));
+        expect(await screen.findByText('new@example.com')).toBeInTheDocument();
+
+        resolveInitial({ data: [members[0]] });
+
+        expect(await screen.findByText(/owner@example\.com/)).toBeInTheDocument();
+        expect(screen.getByText('new@example.com')).toBeInTheDocument();
+        expect(screen.queryByText('Loading members...')).not.toBeInTheDocument();
+    });
+
+    it('hides previous workspace members when switching workspaces and ignores cross-workspace mutation completion', async () => {
+        const user = userEvent.setup();
+        let resolveRoleUpdate;
+        let resolveWorkspace2;
+        mockGet.mockResolvedValueOnce({ data: members });
+        mockPut.mockImplementationOnce(() => new Promise((res) => { resolveRoleUpdate = res; }));
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveWorkspace2 = res; }));
+
+        const { rerender } = render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByText('member@example.com')).toBeInTheDocument();
+
+        const roleSelect = screen.getByRole('combobox');
+        await user.selectOptions(roleSelect, 'viewer');
+
+        rerender(
+            <MembersTab
+                workspaceId="workspace-2"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(screen.getByText('Loading members...')).toBeInTheDocument();
+        expect(screen.queryByText('member@example.com')).not.toBeInTheDocument();
+
+        resolveRoleUpdate({ data: { ...members[1], role: 'viewer' } });
+        await waitFor(() => expect(mockInvalidate).toHaveBeenCalledWith('/workspaces/workspace-1/members'));
+        expect(screen.queryByText('member@example.com')).not.toBeInTheDocument();
+
+        resolveWorkspace2({ data: [{ user_id: 'user-9', email: 'ws2@example.com', role: 'admin', status: 'active' }] });
+        expect(await screen.findByText('ws2@example.com')).toBeInTheDocument();
+        expect(screen.queryByText('Loading members...')).not.toBeInTheDocument();
+    });
 });
