@@ -127,6 +127,53 @@ describe('KeysTab', () => {
       expect(await screen.findByText('laptop')).toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
+
+    it('shows loading state instead of empty state while a retry is pending', async () => {
+      const user = userEvent.setup();
+      let resolveRetry;
+      mocks.api.get.mockRejectedValueOnce({ response: { data: { detail: 'Temporary failure' } } });
+      mocks.api.get.mockImplementationOnce(() => new Promise((res) => { resolveRetry = res; }));
+      renderTab();
+
+      await screen.findByRole('alert');
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+      expect(screen.getByText('Loading API keys...')).toBeInTheDocument();
+      expect(screen.queryByText('No API keys generated yet.')).not.toBeInTheDocument();
+
+      resolveRetry({ data: [ORG_KEY] });
+      expect(await screen.findByText('laptop')).toBeInTheDocument();
+    });
+
+    it('ignores a stale initial GET failure after a newer refresh succeeds', async () => {
+      const user = userEvent.setup();
+      let rejectInitial;
+      mocks.api.get.mockImplementationOnce(() => new Promise((_, rej) => { rejectInitial = rej; }));
+      mocks.api.post.mockResolvedValue({ data: { ...ORG_KEY, raw_key: RAW_KEY } });
+      mocks.api.get.mockResolvedValueOnce({ data: [ORG_KEY] });
+
+      renderTab();
+      await generate(user, 'laptop');
+      expect(await screen.findByText('laptop')).toBeInTheDocument();
+
+      rejectInitial({ response: { data: { detail: 'Stale error' } } });
+      await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+      expect(screen.getByText('laptop')).toBeInTheDocument();
+    });
+
+    it('keeps existing keys visible when a background refresh fails', async () => {
+      const user = userEvent.setup();
+      mocks.api.get.mockResolvedValueOnce({ data: [ORG_KEY] });
+      mocks.api.post.mockResolvedValue({ data: { ...SCOPED_KEY, raw_key: RAW_KEY } });
+      mocks.api.get.mockRejectedValueOnce({ response: { data: { detail: 'Refresh failed' } } });
+
+      renderTab();
+      expect(await screen.findByText('laptop')).toBeInTheDocument();
+
+      await generate(user, 'gpu-node');
+      expect(await screen.findByRole('alert')).toHaveTextContent('Refresh failed');
+      expect(screen.getByText('laptop')).toBeInTheDocument();
+    });
   });
 
   describe('making a key', () => {

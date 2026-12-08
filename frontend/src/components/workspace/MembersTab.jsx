@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Crown, UserPlus, Users, X } from 'lucide-react';
 import { api } from '../../context/AuthContext';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -15,18 +15,24 @@ const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChang
   const [showInvite, setShowInvite] = useState(false);
   const confirm = useConfirm();
   const toast = useToast();
+  const fetchGenerationRef = useRef(0);
 
   const fetchMembers = useCallback(async (force = false) => {
+    const reqId = ++fetchGenerationRef.current;
     const key = `/workspaces/${workspaceId}/members`;
     setLoading(true);
     setLoadError('');
     try {
       const data = await cachedGet(key, () => api.get(key).then((res) => res.data), { force });
+      if (reqId !== fetchGenerationRef.current) return;
       setMembers(data);
     } catch (err) {
+      if (reqId !== fetchGenerationRef.current) return;
       setLoadError(parseApiError(err, 'Failed to load members.'));
     } finally {
-      setLoading(false);
+      if (reqId === fetchGenerationRef.current) {
+        setLoading(false);
+      }
     }
   }, [workspaceId]);
 
@@ -37,6 +43,7 @@ fetchMembers();
 
   const handleInvited = (member) => {
     setShowInvite(false);
+    fetchGenerationRef.current += 1;
     invalidate(`/workspaces/${workspaceId}/members`);
     setMembers((prev) => [...prev, member]);
   };
@@ -44,6 +51,7 @@ fetchMembers();
   const handleRoleChange = async (userId, role) => {
     try {
       const response = await api.put(`/workspaces/${workspaceId}/members/${userId}`, { role });
+      fetchGenerationRef.current += 1;
       invalidate(`/workspaces/${workspaceId}/members`);
       setMembers((prev) => prev.map((m) => (m.user_id === userId ? response.data : m)));
       toast.success('Role updated.');
@@ -63,6 +71,7 @@ fetchMembers();
 
     try {
       await api.delete(`/workspaces/${workspaceId}/members/${userId}`);
+      fetchGenerationRef.current += 1;
       invalidate(`/workspaces/${workspaceId}/members`);
       setMembers((prev) => prev.filter((m) => m.user_id !== userId));
       toast.success('Member removed.');
@@ -82,6 +91,7 @@ fetchMembers();
 
     try {
       const response = await api.post(`/workspaces/${workspaceId}/owner`, { user_id: member.user_id });
+      fetchGenerationRef.current += 1;
       invalidate(`/workspaces/${workspaceId}/members`);
       setMembers((prev) =>
         prev.map((m) => (m.user_id === member.user_id ? { ...m, role: 'admin' } : m))
@@ -108,6 +118,7 @@ fetchMembers();
       } else {
         await api.delete(`/workspaces/${workspaceId}/members/${member.user_id}`);
       }
+      fetchGenerationRef.current += 1;
       invalidate(`/workspaces/${workspaceId}/members`);
       setMembers((prev) => prev.filter((m) => m !== member));
       toast.success(opts.successMessage);
@@ -119,6 +130,7 @@ fetchMembers();
   const handleApprove = async (userId) => {
     try {
       const response = await api.post(`/workspaces/${workspaceId}/members/${userId}/approve`);
+      fetchGenerationRef.current += 1;
       invalidate(`/workspaces/${workspaceId}/members`);
       setMembers((prev) => prev.map((m) => (m.user_id === userId ? response.data : m)));
       toast.success('Request approved.');
@@ -142,17 +154,19 @@ fetchMembers();
         )}
       </div>
 
-      {loading ? (
-        <div className="gc-empty">Loading members...</div>
-      ) : loadError ? (
+      {loadError && (
         <div className="gc-form-error gc-flex-row-center" role="alert">
           <span>{loadError}</span>
           <button className="gc-btn" onClick={() => fetchMembers(true)} type="button">
             Retry
           </button>
         </div>
+      )}
+
+      {loading && members.length === 0 ? (
+        <div className="gc-empty">Loading members...</div>
       ) : members.length === 0 ? (
-        <div className="gc-empty">No members in this workspace yet.</div>
+        !loadError && <div className="gc-empty">No members in this workspace yet.</div>
       ) : (
         <div>
           {members.map((m) => {

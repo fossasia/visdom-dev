@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Link2, Lock, Trash2 } from 'lucide-react';
 import { api } from '../../context/AuthContext';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -24,18 +24,24 @@ const SharedLinksTab = ({ workspaceId, isAdmin }) => {
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [copiedId, setCopiedId] = useState(null);
+  const fetchGenerationRef = useRef(0);
 
   const fetchLinks = useCallback(async (force = false) => {
+    const reqId = ++fetchGenerationRef.current;
     const key = `/workspaces/${workspaceId}/share`;
     setLoading(true);
     setLoadError('');
     try {
       const data = await cachedGet(key, () => api.get(key).then((res) => res.data), { force });
+      if (reqId !== fetchGenerationRef.current) return;
       setLinks(data);
     } catch (err) {
+      if (reqId !== fetchGenerationRef.current) return;
       setLoadError(parseApiError(err, 'Failed to load shared links.'));
     } finally {
-      setLoading(false);
+      if (reqId === fetchGenerationRef.current) {
+        setLoading(false);
+      }
     }
   }, [workspaceId]);
 
@@ -55,6 +61,7 @@ fetchLinks();
         password: password.trim() || null,
         invite_email: inviteEmail.trim() || null,
       });
+      fetchGenerationRef.current += 1;
       invalidate(`/workspaces/${workspaceId}/share`);
       setLinks((prev) => [...prev, response.data]);
       setRole('member');
@@ -80,6 +87,7 @@ fetchLinks();
     if (!ok) return;
     try {
       await api.delete(`/workspaces/share/${linkId}`);
+      fetchGenerationRef.current += 1;
       invalidate(`/workspaces/${workspaceId}/share`);
       setLinks((prev) => prev.filter((l) => l.id !== linkId));
       toast.success('Share link revoked.');
@@ -182,17 +190,19 @@ fetchLinks();
 
       {error && <div className="gc-form-error">{error}</div>}
 
-      {loading ? (
-        <div className="gc-empty">Loading shared links...</div>
-      ) : loadError ? (
+      {loadError && (
         <div className="gc-form-error gc-flex-row-center" role="alert">
           <span>{loadError}</span>
           <button className="gc-btn" onClick={() => fetchLinks(true)} type="button">
             Retry
           </button>
         </div>
+      )}
+
+      {loading && links.length === 0 ? (
+        <div className="gc-empty">Loading shared links...</div>
       ) : links.length === 0 ? (
-        <div className="gc-empty">No active share links for this workspace.</div>
+        !loadError && <div className="gc-empty">No active share links for this workspace.</div>
       ) : (
         <div>
           {links.map((link) => (

@@ -542,4 +542,61 @@ describe('MembersTab', () => {
         expect(await screen.findByText('member@example.com')).toBeInTheDocument();
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
+
+    it('ignores a stale workspace fetch failure after switching workspaces', async () => {
+        let rejectFirstWorkspace;
+        mockGet.mockImplementationOnce(() => new Promise((_, rej) => { rejectFirstWorkspace = rej; }));
+        mockGet.mockResolvedValueOnce({ data: members });
+
+        const { rerender } = render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        rerender(
+            <MembersTab
+                workspaceId="workspace-2"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByText('member@example.com')).toBeInTheDocument();
+
+        rejectFirstWorkspace({ response: { data: { detail: 'Workspace 1 failed' } } });
+        await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+        expect(screen.getByText('member@example.com')).toBeInTheDocument();
+    });
+
+    it('shows newly invited members even if initial load failed and ignores stale retry response', async () => {
+        const user = userEvent.setup();
+        let resolveRetry;
+        mockGet.mockRejectedValueOnce({ response: { data: { detail: 'Initial load failed' } } });
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveRetry = res; }));
+
+        render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Initial load failed');
+
+        await user.click(screen.getByRole('button', { name: 'Retry' }));
+        await user.click(screen.getByRole('button', { name: 'Invite' }));
+        await user.click(screen.getByRole('button', { name: 'Simulate invitation' }));
+
+        expect(await screen.findByText('new@example.com')).toBeInTheDocument();
+
+        resolveRetry({ data: [] });
+        await waitFor(() => expect(screen.getByText('new@example.com')).toBeInTheDocument());
+    });
 });

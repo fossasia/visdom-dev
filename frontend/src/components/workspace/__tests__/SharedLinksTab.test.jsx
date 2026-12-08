@@ -1,6 +1,6 @@
 /* Copyright 2017-present, The Visdom Authors */
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -47,5 +47,42 @@ describe('SharedLinksTab initial fetch errors', () => {
 
     expect(await screen.findByText(/\/share\/link-1/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps newly created share links accessible alongside an initial load error', async () => {
+    const user = userEvent.setup();
+    mocks.api.get.mockRejectedValueOnce({
+      response: { data: { detail: 'Could not list existing links' } },
+    });
+    mocks.api.post.mockResolvedValueOnce({
+      data: { id: 'created-link', role: 'member', expires_at: null, has_password: false, invite_email: null },
+    });
+
+    render(<SharedLinksTab workspaceId="ws-1" isAdmin />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not list existing links');
+
+    await user.click(screen.getByRole('button', { name: 'Generate Link' }));
+
+    expect(await screen.findByText(/\/share\/created-link/)).toBeInTheDocument();
+    expect(screen.getByTitle('Copy link')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not list existing links');
+  });
+
+  it('ignores a stale workspace fetch failure after switching workspaces', async () => {
+    let rejectFirstWorkspace;
+    mocks.api.get.mockImplementationOnce(() => new Promise((_, rej) => { rejectFirstWorkspace = rej; }));
+    mocks.api.get.mockResolvedValueOnce({
+      data: [{ id: 'ws2-link', role: 'viewer', expires_at: null, has_password: false, invite_email: null }],
+    });
+
+    const { rerender } = render(<SharedLinksTab workspaceId="ws-1" isAdmin />);
+    rerender(<SharedLinksTab workspaceId="ws-2" isAdmin />);
+
+    expect(await screen.findByText(/\/share\/ws2-link/)).toBeInTheDocument();
+
+    rejectFirstWorkspace({ response: { data: { detail: 'Old workspace error' } } });
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(screen.getByText(/\/share\/ws2-link/)).toBeInTheDocument();
   });
 });
