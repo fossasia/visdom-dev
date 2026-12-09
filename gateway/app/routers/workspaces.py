@@ -660,13 +660,13 @@ def list_pending_invites(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Lists the current user's pending email invites."""
-    rows = (
+    """Lists the current user's unexpired pending email invites."""
+    query = (
         db.query(Workspace, Membership)
         .join(Membership, Membership.workspace_id == Workspace.id)
         .filter(Membership.user_id == current_user.id, Membership.status == "pending_acceptance")
-        .all()
     )
+    rows = invites.unexpired(query, Membership.invited_at).all()
     return [PendingInviteResponse(workspace=ws, role=membership.role) for ws, membership in rows]
 
 

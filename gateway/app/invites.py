@@ -14,6 +14,7 @@ a ``workspace_invites`` row for an email with no account yet, and a
 
 import datetime
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -36,6 +37,14 @@ def is_expired(sent_at: datetime.datetime | None, now: datetime.datetime | None 
     if sent_at.tzinfo is None:
         sent_at = sent_at.replace(tzinfo=datetime.timezone.utc)
     return sent_at < before
+
+
+def unexpired(query, sent_at, now: datetime.datetime | None = None):
+    """Filter a query to rows whose invite timestamp has not passed the cutoff."""
+    before = cutoff(now)
+    if before is None:
+        return query
+    return query.filter(or_(sent_at.is_(None), sent_at >= before))
 
 
 def expire(db: Session, now: datetime.datetime | None = None) -> int:
