@@ -1,0 +1,299 @@
+/* Copyright 2017-present, The Visdom Authors */
+
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import Dashboard from '../Dashboard';
+import { clearRequestCache } from '../../utils/requestCache';
+import { clearAppStorage, readScoped } from '../../utils/storage';
+
+const mocks = vi.hoisted(() => ({
+  apiGet: vi.fn(),
+  logout: vi.fn(),
+  user: { id: 'user-1', email: 'dev@example.com', username: 'devuser' },
+}));
+
+vi.mock('../../context/AuthContext', () => ({
+  useAuth: () => ({ user: mocks.user, logout: mocks.logout }),
+  api: { get: mocks.apiGet },
+}));
+
+vi.mock('../../components/workspace/WorkspaceSwitcher', () => ({
+  default: ({ workspaces, activeWorkspace, onSwitch, onCreated, onWorkspaceUpdated }) => (
+    <div data-testid="workspace-switcher">
+      <span>{activeWorkspace ? activeWorkspace.name : 'Select workspace'}</span>
+      {workspaces.map((ws) => (
+        <button key={ws.id} onClick={() => onSwitch(ws)} type="button">
+          Switch to {ws.name}
+        </button>
+      ))}
+      <button
+        onClick={() => onCreated({ id: 'ws-new', name: 'New Lab', slug: 'new-lab', role: 'admin', is_active: true })}
+        type="button"
+      >
+        Mock Create Workspace
+      </button>
+      {activeWorkspace && (
+        <button
+          onClick={() => onWorkspaceUpdated({ ...activeWorkspace, name: `${activeWorkspace.name} Renamed` })}
+          type="button"
+        >
+          Mock Rename Active
+        </button>
+      )}
+    </div>
+  ),
+}));
+
+vi.mock('../../components/workspace/WorkspaceSettingsTab', () => ({
+  default: ({ workspace, onDeleted }) => (
+    <div data-testid="settings-tab">
+      <span>Settings: {workspace.name}</span>
+      <button onClick={() => onDeleted(workspace.id)} type="button">
+        Mock Delete Active
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock('../../components/workspace/MembersTab', () => ({
+  default: ({ workspaceId }) => <div data-testid="members-tab">Members: {workspaceId}</div>,
+}));
+
+vi.mock('../../components/workspace/SharedLinksTab', () => ({
+  default: ({ workspaceId }) => <div data-testid="shared-tab">Shared: {workspaceId}</div>,
+}));
+
+vi.mock('../../components/workspace/KeysTab', () => ({
+  default: ({ workspaces }) => <div data-testid="keys-tab">Keys: {workspaces.length}</div>,
+}));
+
+vi.mock('../../components/workspace/UsageTab', () => ({
+  default: () => <div data-testid="usage-tab">Usage</div>,
+}));
+
+vi.mock('../../components/workspace/BillingTab', () => ({
+  default: () => <div data-testid="billing-tab">Billing</div>,
+}));
+
+vi.mock('../../components/workspace/PendingInvitesBanner', () => ({
+  default: ({ invites, onAccepted, onDeclined }) =>
+    invites.length > 0 ? (
+      <div data-testid="invites-banner">
+        {invites.map((inv) => (
+          <div key={inv.workspace.id}>
+            <span>Invite: {inv.workspace.name}</span>
+            <button onClick={() => onAccepted(inv.workspace.id)} type="button">
+              Mock Accept {inv.workspace.id}
+            </button>
+            <button onClick={() => onDeclined(inv.workspace.id)} type="button">
+              Mock Decline {inv.workspace.id}
+            </button>
+          </div>
+        ))}
+      </div>
+    ) : null,
+}));
+
+vi.mock('../../components/workspace/SuspendedBanner', () => ({
+  default: ({ workspace }) =>
+    workspace && workspace.is_active === false ? <div data-testid="suspended-banner">Suspended</div> : null,
+}));
+
+vi.mock('../../components/workspace/RetentionBanner', () => ({
+  default: ({ workspace, notice }) =>
+    workspace && notice ? <div data-testid="retention-banner">Retention notice</div> : null,
+}));
+
+vi.mock('../../components/ProfileModal', () => ({
+  default: ({ onClose }) => (
+    <div data-testid="profile-modal">
+      <button onClick={onClose} type="button">
+        Close Profile
+      </button>
+    </div>
+  ),
+}));
+
+const WORKSPACE_A = { id: 'ws-1', name: 'Alpha', slug: 'alpha', role: 'admin', is_active: true };
+const WORKSPACE_B = { id: 'ws-2', name: 'Beta', slug: 'beta', role: 'member', is_active: true };
+
+const mockEndpoints = ({ workspaces = [], invites = [], retention = null } = {}) => {
+  mocks.apiGet.mockImplementation((url) => {
+    if (url === '/workspaces') return Promise.resolve({ data: workspaces });
+    if (url === '/workspaces/invites/pending') return Promise.resolve({ data: invites });
+    if (url.endsWith('/retention')) return Promise.resolve({ data: retention });
+    return Promise.reject(new Error(`Unexpected URL: ${url}`));
+  });
+};
+
+describe('Dashboard', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearRequestCache();
+    clearAppStorage();
+    mocks.user = { id: 'user-1', email: 'dev@example.com', username: 'devuser' };
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('shows a loading state before settling on empty-account copy referencing Select workspace', async () => {
+    let resolveWorkspaces;
+    mocks.apiGet.mockImplementation((url) => {
+      if (url === '/workspaces') {
+        return new Promise((resolve) => {
+          resolveWorkspaces = resolve;
+        });
+      }
+      if (url === '/workspaces/invites/pending') return Promise.resolve({ data: [] });
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    render(<Dashboard />);
+
+    expect(screen.getByText('Loading workspaces...')).toBeInTheDocument();
+    expect(screen.queryByText(/You don't have a workspace yet/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-switcher')).not.toBeInTheDocument();
+
+    resolveWorkspaces({ data: [] });
+
+    expect(
+      await screen.findByText('You don\'t have a workspace yet. Use "Select workspace" in the sidebar to create your first one.')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('workspace-switcher')).toBeInTheDocument();
+  });
+
+  it('surfaces workspace fetch errors with Retry instead of showing the empty-account message', async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    mocks.apiGet.mockImplementation((url) => {
+      if (url === '/workspaces') {
+        if (fail) {
+          return Promise.reject({ response: { data: { detail: 'Database temporarily unavailable.' } } });
+        }
+        return Promise.resolve({ data: [WORKSPACE_A] });
+      }
+      if (url === '/workspaces/invites/pending') return Promise.resolve({ data: [] });
+      if (url.endsWith('/retention')) return Promise.resolve({ data: null });
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    render(<Dashboard />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Database temporarily unavailable.');
+    expect(screen.queryByText(/You don't have a workspace yet/i)).not.toBeInTheDocument();
+
+    fail = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByTestId('settings-tab')).toHaveTextContent('Settings: Alpha');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('activates the requested workspace query parameter and disables visualizations for suspended ones', async () => {
+    const user = userEvent.setup();
+    const suspended = { ...WORKSPACE_A, is_active: false };
+    window.history.replaceState(null, '', '/?workspace=beta');
+    mockEndpoints({ workspaces: [suspended, WORKSPACE_B] });
+
+    render(<Dashboard />);
+
+    expect(await screen.findByTestId('settings-tab')).toHaveTextContent('Settings: Beta');
+    expect(document.title).toBe('Beta · Visdom');
+
+    const vizLink = screen.getByRole('link', { name: 'Visualizations' });
+    expect(vizLink).toHaveAttribute('href', '/vis/w/beta/');
+    expect(vizLink).toHaveAttribute('aria-disabled', 'false');
+
+    await user.click(screen.getByRole('button', { name: 'Switch to Alpha' }));
+
+    expect(screen.getByTestId('suspended-banner')).toBeInTheDocument();
+    const disabledViz = screen.getByText('Visualizations').closest('a');
+    expect(disabledViz).not.toHaveAttribute('href');
+    expect(disabledViz).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('reads and clears ?tab=, persists active tabs per user, and displays retention notices off the settings tab', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/?tab=keys');
+    mockEndpoints({
+      workspaces: [WORKSPACE_A],
+      retention: { expiring: ['main'] },
+    });
+
+    render(<Dashboard />);
+
+    expect(await screen.findByTestId('keys-tab')).toHaveTextContent('Keys: 1');
+    expect(window.location.search).toBe('');
+    expect(await screen.findByTestId('retention-banner')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Members' }));
+    expect(screen.getByTestId('members-tab')).toHaveTextContent('Members: ws-1');
+    expect(readScoped('dashboard-active-tab', 'user-1')).toBe('members');
+
+    await user.click(screen.getByRole('button', { name: 'Usage' }));
+    expect(screen.getByTestId('usage-tab')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Billing' }));
+    expect(screen.getByTestId('billing-tab')).toBeInTheDocument();
+  });
+
+  it('reloads workspaces when a pending invite is accepted and removes declined invites', async () => {
+    const user = userEvent.setup();
+    let workspacesList = [];
+    mocks.apiGet.mockImplementation((url) => {
+      if (url === '/workspaces') return Promise.resolve({ data: workspacesList });
+      if (url === '/workspaces/invites/pending') {
+        return Promise.resolve({
+          data: [
+            { workspace: WORKSPACE_A, role: 'member' },
+            { workspace: WORKSPACE_B, role: 'viewer' },
+          ],
+        });
+      }
+      if (url.endsWith('/retention')) return Promise.resolve({ data: null });
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    render(<Dashboard />);
+
+    expect(await screen.findByTestId('invites-banner')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Mock Decline ws-2' }));
+    expect(screen.queryByText('Invite: Beta')).not.toBeInTheDocument();
+
+    workspacesList = [WORKSPACE_A];
+    await user.click(screen.getByRole('button', { name: 'Mock Accept ws-1' }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('invites-banner')).not.toBeInTheDocument();
+      expect(screen.getByTestId('settings-tab')).toHaveTextContent('Settings: Alpha');
+    });
+  });
+
+  it('supports creating, renaming, deleting workspaces, opening ProfileModal, and logging out', async () => {
+    const user = userEvent.setup();
+    mockEndpoints({ workspaces: [WORKSPACE_A] });
+
+    render(<Dashboard />);
+
+    expect(await screen.findByTestId('settings-tab')).toHaveTextContent('Settings: Alpha');
+
+    await user.click(screen.getByRole('button', { name: 'Mock Rename Active' }));
+    expect(screen.getByTestId('settings-tab')).toHaveTextContent('Settings: Alpha Renamed');
+
+    await user.click(screen.getByRole('button', { name: 'Mock Create Workspace' }));
+    expect(screen.getByTestId('settings-tab')).toHaveTextContent('Settings: New Lab');
+
+    await user.click(screen.getByRole('button', { name: 'Mock Delete Active' }));
+    expect(screen.getByText('Select a workspace from the sidebar to get started.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /devuser/i }));
+    expect(screen.getByTestId('profile-modal')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close Profile' }));
+    expect(screen.queryByTestId('profile-modal')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Logout/i }));
+    expect(mocks.logout).toHaveBeenCalledTimes(1);
+  });
+});

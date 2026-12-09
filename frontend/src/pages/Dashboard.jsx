@@ -16,6 +16,7 @@ import ProfileModal from '../components/ProfileModal';
 import { readScoped, writeScoped } from '../utils/storage';
 import { cachedGet, invalidate } from '../utils/requestCache';
 import { pickActiveWorkspace, requestedWorkspaceSlug } from '../utils/activeWorkspace';
+import { parseApiError } from '../utils/helpers';
 import usePageTitle from '../hooks/usePageTitle';
 
 const TABS = [
@@ -37,6 +38,7 @@ const Dashboard = () => {
   const [workspaces, setWorkspaces] = useState([]);
   const [activeWorkspace, setActiveWorkspace] = useState(null);
   const [workspacesLoading, setWorkspacesLoading] = useState(true);
+  const [workspacesError, setWorkspacesError] = useState('');
   const [pendingInvites, setPendingInvites] = useState([]);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [activeTab, setActiveTab] = useState(() => {
@@ -86,6 +88,7 @@ const Dashboard = () => {
 
   const fetchWorkspaces = useCallback(async (force = false) => {
     setWorkspacesLoading(true);
+    setWorkspacesError('');
     try {
       const data = await cachedGet('/workspaces', () => api.get('/workspaces').then((res) => res.data), { force });
       setWorkspaces(data);
@@ -93,7 +96,7 @@ const Dashboard = () => {
         pickActiveWorkspace(prev, data, requestedWorkspaceSlug(window.location.search))
       );
     } catch (err) {
-      console.error(err);
+      setWorkspacesError(parseApiError(err, 'Failed to load workspaces.'));
     } finally {
       setWorkspacesLoading(false);
     }
@@ -128,6 +131,7 @@ fetchWorkspaces();
 
   const handleWorkspaceCreated = (workspace) => {
     invalidate('/workspaces');
+    setWorkspacesError('');
     setWorkspaces((prev) => [...prev, workspace]);
     setActiveWorkspace(workspace);
     setActiveTab(DEFAULT_TAB);
@@ -235,14 +239,29 @@ fetchWorkspaces();
         <SuspendedBanner workspace={activeWorkspace} />
         {activeTab !== 'workspaces' && <RetentionBanner workspace={activeWorkspace} notice={retention} />}
 
+        {workspacesError && (
+          <div className="gc-form-error gc-flex-row-center" role="alert">
+            <span>{workspacesError}</span>
+            <button className="gc-btn" onClick={() => fetchWorkspaces(true)} type="button">
+              Retry
+            </button>
+          </div>
+        )}
+
         {needsWorkspace ? (
-          <section className="gc-panel">
-            <div className="gc-empty">
-              {workspaces.length === 0
-                ? 'You don\'t have a workspace yet. Use "Add Workspace" in the sidebar to create your first one.'
-                : 'Select a workspace from the sidebar to get started.'}
-            </div>
-          </section>
+          workspacesLoading ? (
+            <section className="gc-panel">
+              <div className="gc-empty">Loading workspaces...</div>
+            </section>
+          ) : workspacesError ? null : (
+            <section className="gc-panel">
+              <div className="gc-empty">
+                {workspaces.length === 0
+                  ? 'You don\'t have a workspace yet. Use "Select workspace" in the sidebar to create your first one.'
+                  : 'Select a workspace from the sidebar to get started.'}
+              </div>
+            </section>
+          )
         ) : (
           <>
             {activeTab === 'workspaces' && activeWorkspace && (
