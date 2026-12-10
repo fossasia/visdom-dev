@@ -3,6 +3,8 @@
 import datetime
 import uuid
 
+import pytest
+
 from app.models import Membership, User, WorkspaceInvite, utcnow
 from app.usage import DAILY_INVITE_LIMIT
 
@@ -142,3 +144,31 @@ def test_the_limiting_invite_itself_is_still_accepted(client, make_user, db_sess
 
     over_cap = _invite(client, owner, workspace, _ghost_email(DAILY_INVITE_LIMIT))
     assert over_cap.status_code == 429, over_cap.text
+
+
+@pytest.mark.parametrize("duplicate_kind", ["member", "pending_invite"])
+def test_duplicate_invite_at_daily_limit_returns_bad_request(client, make_user, db_session, duplicate_kind):
+    owner = make_user(tier="pro")
+    workspace = _workspace(client, owner)
+    ws_id = uuid.UUID(workspace["id"])
+
+    if duplicate_kind == "member":
+        member = make_user()
+        db_session.add(
+            Membership(
+                user_id=uuid.UUID(member["id"]),
+                workspace_id=ws_id,
+                role="member",
+                status="active",
+            )
+        )
+        _seed_invites(db_session, ws_id, DAILY_INVITE_LIMIT)
+        duplicate_email = member["email"]
+    else:
+        duplicate_email = "already-invited@rate-limit-test.example"
+        _seed_invites(db_session, ws_id, DAILY_INVITE_LIMIT - 1)
+        db_session.add(WorkspaceInvite(workspace_id=ws_id, email=duplicate_email, role="member"))
+        db_session.commit()
+
+    duplicate = _invite(client, owner, workspace, duplicate_email)
+    assert duplicate.status_code == 400, duplicate.text

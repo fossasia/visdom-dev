@@ -288,9 +288,6 @@ def invite_member(
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
 
-    refuse_if_no_seat(db, _owner_of(db, workspace) or current_user)
-    refuse_if_daily_invite_limit_reached(db, _owner_of(db, workspace) or current_user, workspace_id)
-
     email_lower = invite.email.strip().lower()
     invitee = db.query(User).filter(User.email == email_lower).first()
     _drop_expired_invite(db, workspace_id, email_lower, invitee)
@@ -303,6 +300,21 @@ def invite_member(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="User is already a member of, or already has a pending invite to, this workspace.",
             )
+    else:
+        existing_invite = (
+            db.query(WorkspaceInvite)
+            .filter(WorkspaceInvite.workspace_id == workspace_id, WorkspaceInvite.email == email_lower)
+            .first()
+        )
+        if existing_invite:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This email has already been invited to this workspace.",
+            )
+
+    refuse_if_daily_invite_limit_reached(db, _owner_of(db, workspace) or current_user, workspace_id)
+
+    if invitee:
         membership = Membership(
             user_id=invitee.id, workspace_id=workspace_id, role=invite.role, status="pending_acceptance",
             invited_at=utcnow()
@@ -317,17 +329,6 @@ def invite_member(
             to_email=email_lower, workspace_name=workspace.name, invite_url=settings.FRONTEND_URL
         )
         return _to_member_response(membership)
-
-    existing_invite = (
-        db.query(WorkspaceInvite)
-        .filter(WorkspaceInvite.workspace_id == workspace_id, WorkspaceInvite.email == email_lower)
-        .first()
-    )
-    if existing_invite:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This email has already been invited to this workspace.",
-        )
 
     ws_invite = WorkspaceInvite(
         workspace_id=workspace_id, email=email_lower, role=invite.role, invited_by=current_user.id
