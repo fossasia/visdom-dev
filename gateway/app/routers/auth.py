@@ -192,7 +192,12 @@ def login(
     Returns an access token in the JSON body and sets the refresh token in an HTTP-only cookie.
     """
     user = db.query(User).filter(User.email == form_data.username.strip().lower()).first()
-    if not user or not verify_password(form_data.password, user.password_hash):
+    if user is not None and verify_password(form_data.password, user.password_hash):
+        # A password reset, trash action or erasure may have raced the password check.
+        user = account_deletion.lock_user(db, user.id, User.password_hash == user.password_hash)
+    else:
+        user = None
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password.",
@@ -213,9 +218,9 @@ def login(
 
     cancelled = account_deletion.cancel(user)
     user.last_login_at = utcnow()
+    claims = session_claims(user)
     db.commit()
 
-    claims = session_claims(user)
     access_token = create_access_token(data=claims)
     refresh_token = create_refresh_token(data=claims)
 
@@ -531,6 +536,11 @@ def request_account_deletion(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Your paid plan could not be stopped, so the account was not deleted. Try again shortly.",
         ) from exc
+    if delete_after is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The account changed. Sign in again before requesting deletion.",
+        )
     for ws in preview["leaving_with"]:
         evict_workspace(ws.slug, "this account is being deleted")
 

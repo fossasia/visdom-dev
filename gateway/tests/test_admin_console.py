@@ -164,7 +164,7 @@ def test_a_deleted_account_is_named_by_email_and_username(admin_client):
 
     trail = admin_client.get("/admin/admin-action/list", follow_redirects=False)
     assert trail.status_code == 200
-    assert "Deleted account gone@example.com (gone-user)." in trail.text
+    assert "Deleted account gone@example.com (gone-user) for good." in trail.text
 
 
 def test_a_deleted_account_with_no_name_kept_does_not_show_its_id(admin_client):
@@ -177,7 +177,7 @@ def test_a_deleted_account_with_no_name_kept_does_not_show_its_id(admin_client):
 
     trail = admin_client.get("/admin/admin-action/list", follow_redirects=False)
     assert trail.status_code == 200
-    assert "Deleted account (name not recorded)." in trail.text
+    assert "Deleted account (name not recorded) for good." in trail.text
     assert row_id not in trail.text
 
 
@@ -1019,3 +1019,59 @@ def test_an_account_cannot_be_moved_onto_an_archived_plan(admin_client):
     db.expire_all()
     assert response.status_code == 400
     assert db.get(User, user.id).tier == "free"
+
+
+def test_staff_shortening_a_plan_clears_the_retention_warning(admin_client):
+    """The billing and Stripe paths already do this. The staff form must too."""
+    from app.models import User, Workspace, utcnow
+
+    db = admin_client.staff_db
+    user = _account(db, email="shorten@example.com")
+    user.tier = "pro"
+    workspace = Workspace(
+        id=uuid.uuid4(),
+        name="Kept",
+        slug="kept-shorten",
+        created_by=user.id,
+        retention_warned_at=utcnow(),
+    )
+    db.add(workspace)
+    db.commit()
+
+    saved = admin_client.post(
+        f"/admin/user/edit/{user.id}",
+        data=_user_form(user, tier="free"),
+        follow_redirects=False,
+    )
+    assert saved.status_code in (302, 303), saved.text
+    db.expire_all()
+    assert db.get(User, user.id).tier == "free"
+    assert db.get(Workspace, workspace.id).retention_warned_at is None
+
+
+def test_staff_ending_a_bypass_in_the_user_form_clears_the_retention_warning(admin_client):
+    """Same as the limit bypass page: nothing made during the bypass goes on an old notice."""
+    from app.models import User, Workspace, utcnow
+
+    db = admin_client.staff_db
+    user = _account(db, email="unbypass@example.com")
+    user.bypass_limits = True
+    workspace = Workspace(
+        id=uuid.uuid4(),
+        name="Kept",
+        slug="kept-unbypass",
+        created_by=user.id,
+        retention_warned_at=utcnow(),
+    )
+    db.add(workspace)
+    db.commit()
+
+    saved = admin_client.post(
+        f"/admin/user/edit/{user.id}",
+        data=_user_form(user),
+        follow_redirects=False,
+    )
+    assert saved.status_code in (302, 303), saved.text
+    db.expire_all()
+    assert db.get(User, user.id).bypass_limits is False
+    assert db.get(Workspace, workspace.id).retention_warned_at is None

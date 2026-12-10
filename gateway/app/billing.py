@@ -7,9 +7,9 @@
 """The subscription plan catalog and per-tier limits, read from the database.
 
 Plans used to be a constant in this module, so changing what a tier included
-meant a code change and a deploy. They now live in the `plans` table; this module
-stays the one place that reads them, so nothing that asks about a limit needs
-to know where plans are stored.
+meant a code change and a deploy. They now live in the `plans` table and are
+edited from the admin console; this module stays the one place that reads them,
+so nothing that asks about a limit needs to know where plans are stored.
 
 Two different questions are asked of a plan and they have different answers.
 What an account may pick for itself is only what is public and not archived,
@@ -213,10 +213,12 @@ def selectable(db: Session, tier) -> bool:
     return plan is not None and plan.is_public and plan.archived_at is None
 
 
-def assignable(db: Session, tier) -> bool:
-    """Whether staff may put an account onto this tier."""
-    plan = db.get(Plan, tier) if tier else None
-    return plan is not None and plan.archived_at is None
+def assignable(db: Session, tier, *, lock=False) -> bool:
+    """Check a staff destination and optionally keep it open until the assignment commits."""
+    plans = db.query(Plan.id).filter(Plan.id == tier, Plan.archived_at.is_(None))
+    if lock:
+        plans = plans.with_for_update(read=True)
+    return plans.first() is not None
 
 
 def limit_for(db: Session, tier, resource):
