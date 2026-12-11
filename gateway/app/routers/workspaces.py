@@ -16,7 +16,7 @@ import json
 import uuid
 from typing import List, Union
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, contains_eager
@@ -377,40 +377,16 @@ def invite_member(
 )
 def list_members(
     workspace_id: uuid.UUID,
+    response: Response,
     limit: int | None = Query(default=None, ge=1, le=100, description="Page size (maximum 100)."),
     cursor: str | None = Query(default=None, max_length=512, description="Cursor from the previous page."),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Lists members, returning a page envelope only when pagination is requested."""
+    """Lists a bounded page, keeping the legacy list body unless pagination is requested."""
     _require_member(db, workspace_id, current_user.id)
 
-    if limit is None and cursor is None:
-        memberships = (
-            db.query(Membership)
-            .join(Membership.user)
-            .options(contains_eager(Membership.user))
-            .filter(Membership.workspace_id == workspace_id)
-            .order_by(func.lower(User.email), Membership.user_id)
-            .all()
-        )
-        invites = (
-            db.query(WorkspaceInvite)
-            .filter(WorkspaceInvite.workspace_id == workspace_id)
-            .order_by(func.lower(WorkspaceInvite.email), WorkspaceInvite.id)
-            .all()
-        )
-        rows = [
-            (membership.user.email.lower(), 0, str(membership.user_id), _to_member_response(membership))
-            for membership in memberships
-        ]
-        rows.extend(
-            (invite.email.lower(), 1, str(invite.id), _invite_to_member_response(invite))
-            for invite in invites
-        )
-        rows.sort(key=lambda row: row[:3])
-        return [row[3] for row in rows]
-
+    pagination_requested = limit is not None or cursor is not None
     page_size = limit or 100
     member_email = func.lower(User.email)
     invite_email = func.lower(WorkspaceInvite.email)
@@ -477,6 +453,12 @@ def list_members(
         _to_member_response(item) if kind == "m" else _invite_to_member_response(item)
         for _, _, _, kind, item in page
     ]
+    if not pagination_requested:
+        response.headers["X-Total-Count"] = str(total)
+        if next_cursor:
+            response.headers["X-Next-Cursor"] = next_cursor
+        return items
+
     return MemberPageResponse(items=items, total=total, next_cursor=next_cursor)
 
 

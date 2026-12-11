@@ -319,6 +319,8 @@ def test_list_members_keeps_legacy_list_response(client, make_user, make_workspa
     assert response.status_code == 200
     assert isinstance(response.json(), list)
     assert [member["email"] for member in response.json()] == [owner["email"]]
+    assert response.headers["x-total-count"] == "1"
+    assert "x-next-cursor" not in response.headers
 
 
 def test_list_members_paginates_members_and_invites(client, db_session, make_user, make_workspace):
@@ -416,15 +418,16 @@ def test_list_members_is_bounded_and_does_not_query_users_per_member(
     event.listen(db_session.bind, "before_cursor_execute", record_statement)
     try:
         response = client.get(
-            f"{WORKSPACES}/{workspace['id']}/members?limit=100", headers=owner["headers"]
+            f"{WORKSPACES}/{workspace['id']}/members", headers=owner["headers"]
         )
     finally:
         event.remove(db_session.bind, "before_cursor_execute", record_statement)
 
     assert response.status_code == 200
-    assert len(response.json()["items"]) == 100
-    assert response.json()["total"] == 106
-    assert response.json()["next_cursor"]
+    assert isinstance(response.json(), list)
+    assert len(response.json()) == 100
+    assert response.headers["x-total-count"] == "106"
+    assert response.headers["x-next-cursor"]
 
     selects_from_users = [statement for statement in statements if "FROM USERS" in statement.upper()]
     assert len(selects_from_users) == 1  # Authentication only; member user data is joined eagerly.
@@ -436,6 +439,15 @@ def test_list_members_is_bounded_and_does_not_query_users_per_member(
     ]
     assert len(paged_membership_selects) == 1
     assert "LIMIT" in paged_membership_selects[0].upper()
+
+    next_page = client.get(
+        f"{WORKSPACES}/{workspace['id']}/members?cursor={response.headers['x-next-cursor']}",
+        headers=owner["headers"],
+    )
+    assert next_page.status_code == 200
+    assert next_page.json()["total"] == 106
+    assert len(next_page.json()["items"]) == 6
+    assert next_page.json()["next_cursor"] is None
 
     too_large = client.get(
         f"{WORKSPACES}/{workspace['id']}/members?limit=101", headers=owner["headers"]
