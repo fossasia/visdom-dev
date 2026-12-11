@@ -36,10 +36,29 @@ map $shard_key_path $shard_key {
     ""      $http_x_visdom_workspace;
 }
 
+# Socket authorization must reach the gateway on each handshake or polling request.
+map $uri $is_visdom_socket {
+    default 0;
+    "~^/vis/(?:w/[^/]+/)?(?:vis_)?socket(?:_wrap)?/?$" 1;
+}
+
+map "$is_visdom_socket:$http_x_visdom_workspace" $socket_missing_workspace {
+    default 0;
+    "1:"    1;
+}
+
+map $http_x_forwarded_proto $forwarded_scheme {
+    default   $scheme;
+    "~^https$" https;
+    "~^http$"  http;
+}
+
 map $request_uri $auth_limit_key {
     default                    "";
     "~^/api/v1/auth/login"     $binary_remote_addr;
     "~^/api/v1/auth/register"  $binary_remote_addr;
+    "~^/api/v1/auth/forgot-password" $binary_remote_addr;
+    "~^/api/v1/auth/reset-password"  $binary_remote_addr;
     "~^/admin/login"           $binary_remote_addr;
 }
 
@@ -89,7 +108,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $forwarded_scheme;
     }
 
     location /admin/ {
@@ -99,7 +118,7 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $forwarded_scheme;
     }
 
     location = /_auth_verify {
@@ -112,6 +131,8 @@ server {
         proxy_set_header X-API-KEY $http_x_api_key;
 
         proxy_cache auth_cache;
+        proxy_cache_bypass $fresh_socket_auth $http_upgrade;
+        proxy_no_cache $fresh_socket_auth $http_upgrade;
         proxy_cache_key "$cookie_session_token|$http_x_api_key";
         proxy_cache_valid 200 5s;
         proxy_cache_valid 401 403 5s;
@@ -119,7 +140,70 @@ server {
         proxy_hide_header Set-Cookie;
     }
 
+    location = /vis/_activity {
+        deny all;
+        access_log off;
+    }
+
+    location ~ ^/vis/w/[^/]+/_activity {
+        deny all;
+        access_log off;
+    }
+
+    location = /vis/_metrics {
+        deny all;
+        access_log off;
+    }
+
+    location ~ ^/vis/w/[^/]+/_metrics {
+        deny all;
+        access_log off;
+    }
+
+    location = /vis/_evict {
+        deny all;
+        access_log off;
+    }
+
+    location ~ ^/vis/w/[^/]+/_evict {
+        deny all;
+        access_log off;
+    }
+
+    location = /vis/_retire {
+        deny all;
+        access_log off;
+    }
+
+    location ~ ^/vis/w/[^/]+/_retire {
+        deny all;
+        access_log off;
+    }
+
+    location = /vis/_drop {
+        deny all;
+        access_log off;
+    }
+
+    location ~ ^/vis/w/[^/]+/_drop {
+        deny all;
+        access_log off;
+    }
+
+    location = /vis/_shard {
+        allow 172.16.0.0/12;
+        deny all;
+
+        proxy_pass http://visdom_server/vis/health;
+        proxy_connect_timeout 2s;
+        proxy_next_upstream off;
+        proxy_set_header Host $http_host;
+        add_header X-Visdom-Upstream $upstream_addr always;
+        access_log off;
+    }
+
     location ~ ^/vis/w/(?<ws_slug>[^/]+)/(?<vis_rest>.*)$ {
+        set $fresh_socket_auth $is_visdom_socket;
         auth_request /_auth_verify;
         error_page 401 = @auth_redirect;
 
@@ -134,7 +218,7 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $forwarded_scheme;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
 
@@ -145,6 +229,10 @@ server {
     }
 
     location /vis/ {
+        set $fresh_socket_auth $is_visdom_socket;
+        if ($socket_missing_workspace) {
+            return 400 "Choose a workspace before opening a Visdom socket.";
+        }
         auth_request /_auth_verify;
         error_page 401 = @auth_redirect;
 
@@ -157,7 +245,7 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $forwarded_scheme;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
 

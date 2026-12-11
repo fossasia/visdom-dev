@@ -19,7 +19,7 @@ def test_create_workspace(client, make_user):
 
     members = client.get(f"{WORKSPACES}/{data['id']}/members", headers=user["headers"])
     assert members.status_code == 200
-    assert members.json()["items"] == [
+    assert members.json() == [
         {
             "user_id": user["id"],
             "invite_id": None,

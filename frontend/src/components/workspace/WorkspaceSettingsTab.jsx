@@ -6,8 +6,9 @@ import { useConfirm } from '../../context/ConfirmContext';
 import { useToast } from '../toast/useToast';
 import DeleteWorkspaceModal from './DeleteWorkspaceModal';
 import { parseApiError } from '../../utils/helpers';
+import { expiringHeading, isExpiringSoon, retentionSummary } from '../../utils/retention';
 
-const WorkspaceSettingsTab = ({ workspace, isAdmin, currentUserId, onDeleted, onLeave }) => {
+const WorkspaceSettingsTab = ({ workspace, isAdmin, currentUserId, retention, onDeleted, onLeave }) => {
   const [leaving, setLeaving] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const confirm = useConfirm();
@@ -61,13 +62,32 @@ const WorkspaceSettingsTab = ({ workspace, isAdmin, currentUserId, onDeleted, on
         </div>
       </div>
 
+      {retention && (
+        <div className="gc-border-section-t gc-mb-lg">
+          <div className="gc-panel-title gc-section-title-compact">
+            History
+          </div>
+          <p className="gc-panel-sub">{retentionSummary(retention)}</p>
+          {isExpiringSoon(retention) && (
+            <>
+              <p className="gc-panel-sub">{expiringHeading(retention)}</p>
+              <ul className="gc-delete-list">
+                {retention.expiring.map((eid) => (
+                  <li key={eid}>{eid}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+
       <div className={`gc-border-section-t ${isAdmin ? 'gc-mb-lg' : 'mb-0'}`}>
         <div className="gc-panel-title gc-section-title-compact">
           Membership
         </div>
         <p className="gc-panel-sub">
           {isOwner
-            ? "You created this workspace. You can leave at any time — no one else can remove you."
+            ? 'You own this workspace, so no one else can remove you. To leave it with someone else in charge, make them the owner from the Members tab first.'
             : 'You can leave this workspace at any time.'}
         </p>
         <button className="gc-btn" onClick={handleLeave} disabled={leaving} type="button">
@@ -82,7 +102,7 @@ const WorkspaceSettingsTab = ({ workspace, isAdmin, currentUserId, onDeleted, on
             Danger Zone
           </div>
           <p className="gc-panel-sub">
-            Deleting a workspace permanently removes all memberships and shared links associated with it.
+            Deleting a workspace permanently removes its plots, memberships and shared links.
           </p>
           <button className="gc-btn gc-btn-danger" onClick={() => setShowDeleteModal(true)} type="button">
             <Trash2 size={13} />

@@ -12,13 +12,18 @@ public shared-link tokens.
 import base64
 import binascii
 import datetime
+import json
 import uuid
-from typing import List
+from typing import List, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, contains_eager
+from sqlalchemy.orm.exc import StaleDataError
 
+from app import invites, retention
+from app.admin.activity import FilesKept, drop_workspace
 from app.config import settings
 from app.dependencies import commit_or_conflict, get_current_user, get_db
 from app.email import build_share_link_url, send_workspace_invite_email
@@ -29,7 +34,9 @@ from app.schemas.workspace import (
     MemberResponse,
     MemberRoleUpdate,
     MyWorkspaceResponse,
+    OwnerTransfer,
     PendingInviteResponse,
+    RetentionNotice,
     SharedLinkCreate,
     SharedLinkJoinRequest,
     SharedLinkJoinResponse,
@@ -38,6 +45,17 @@ from app.schemas.workspace import (
     WorkspaceCreate,
 )
 from app.security import get_password_hash, verify_password
+from app.usage import (
+    allowance,
+    hold_account,
+    invites_waiting,
+    invites_waiting_in,
+    members_used,
+    refuse_if_at_limit,
+    refuse_if_full,
+    refuse_if_no_seat,
+    workspaces_used,
+)
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -68,6 +86,12 @@ def _require_admin(db: Session, workspace_id: uuid.UUID, user_id: uuid.UUID) -> 
     return membership
 
 
+def _owner_of(db: Session, workspace: Workspace) -> User | None:
+    if workspace.created_by is None:
+        return None
+    return db.query(User).filter(User.id == workspace.created_by).first()
+
+
 def _to_member_response(membership: Membership) -> MemberResponse:
     return MemberResponse(
         user_id=membership.user_id,
@@ -86,28 +110,36 @@ def _invite_to_member_response(invite: WorkspaceInvite) -> MemberResponse:
     )
 
 
-def _encode_member_cursor(kind: str, item_id: uuid.UUID) -> str:
-    raw_cursor = f"{kind}:{item_id}".encode("ascii")
+def _encode_member_cursor(email: str, kind: str, item_id: uuid.UUID) -> str:
+    raw_cursor = json.dumps(
+        {"email": email, "kind": kind, "id": str(item_id)}, separators=(",", ":")
+    ).encode("utf-8")
     return base64.urlsafe_b64encode(raw_cursor).decode("ascii").rstrip("=")
 
 
-def _decode_member_cursor(cursor: str) -> tuple[str, uuid.UUID]:
+def _decode_member_cursor(cursor: str) -> tuple[str, str, uuid.UUID]:
     try:
         padding = "=" * (-len(cursor) % 4)
-        decoded = base64.urlsafe_b64decode(f"{cursor}{padding}").decode("ascii")
-        kind, item_id = decoded.split(":", 1)
+        decoded = base64.b64decode(
+            f"{cursor}{padding}", altchars=b"-_", validate=True
+        ).decode("utf-8")
+        payload = json.loads(decoded)
+        email = payload["email"]
+        kind = payload["kind"]
+        item_id = payload["id"]
+        if not isinstance(email, str) or not email or len(email) > 100:
+            raise ValueError("Invalid cursor email")
         if kind not in {"m", "i"}:
             raise ValueError("Unknown cursor kind")
-        return kind, uuid.UUID(item_id)
-    except (ValueError, UnicodeDecodeError, binascii.Error):
+        return email, kind, uuid.UUID(item_id)
+    except (KeyError, TypeError, ValueError, UnicodeDecodeError, binascii.Error):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Invalid member listing cursor.",
-        )
+        ) from None
 
 
 def _dispatch_invite_email(to_email: str, workspace_name: str, invite_url: str) -> None:
-    # TODO: hook up a real email provider to actually deliver this.
     send_workspace_invite_email(
         to_email=to_email.strip().lower(),
         workspace_name=workspace_name,
@@ -123,6 +155,7 @@ def _to_my_workspace_response(workspace: Workspace, membership: Membership) -> M
         created_by=workspace.created_by,
         role=membership.role,
         starred=bool(membership.starred),
+        is_active=bool(workspace.is_active),
     )
 
 
@@ -152,6 +185,7 @@ def create_workspace(
             detail="A workspace with this slug already exists.",
         )
 
+    refuse_if_at_limit(db, current_user, "workspaces")
     workspace = Workspace(name=workspace_in.name, slug=workspace_in.slug, created_by=current_user.id)
     db.add(workspace)
     try:
@@ -192,13 +226,39 @@ def delete_workspace(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Deletes a workspace and its memberships/shared links. Admins only."""
+    """Deletes a workspace, its memberships, shared links and plot files. Admins only.
+
+    The files go first. If an instance does not confirm, nothing is deleted and
+    the caller is asked to try again, so no rows are left pointing at files that
+    are gone and no files are left that nothing points at.
+    """
     _require_admin(db, workspace_id, current_user.id)
     workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
+    try:
+        drop_workspace(workspace.id)
+    except FilesKept:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The workspace could not be deleted right now. Please try again.",
+        ) from None
     db.delete(workspace)
     db.commit()
+
+
+@router.get("/{workspace_id}/retention", response_model=RetentionNotice)
+def workspace_retention(
+    workspace_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """How long this workspace keeps work, and what is about to go."""
+    _require_member(db, workspace_id, current_user.id)
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if not workspace:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
+    return retention.notice(db, workspace)
 
 
 @router.patch("/{workspace_id}/star", response_model=MyWorkspaceResponse)
@@ -220,6 +280,33 @@ def set_workspace_starred(
     return _to_my_workspace_response(workspace, membership)
 
 
+def _drop_expired_invite(
+    db: Session, workspace_id: uuid.UUID, email: str, invitee: User | None
+) -> None:
+    """Clear an expired invite to this email so it can be sent again before the sweep.
+
+    The delete itself checks the row is still an expired pending invite, so an
+    invite accepted between the lookup and the delete is never removed.
+    """
+    before = invites.cutoff()
+    if before is None:
+        return
+    if invitee:
+        db.query(Membership).filter(
+            Membership.workspace_id == workspace_id,
+            Membership.user_id == invitee.id,
+            Membership.status == "pending_acceptance",
+            Membership.invited_at < before,
+        ).delete(synchronize_session="fetch")
+    else:
+        db.query(WorkspaceInvite).filter(
+            WorkspaceInvite.workspace_id == workspace_id,
+            WorkspaceInvite.email == email,
+            WorkspaceInvite.created_at < before,
+        ).delete(synchronize_session="fetch")
+    db.flush()
+
+
 # --- MEMBERSHIPS ---
 @router.post("/{workspace_id}/members", response_model=MemberResponse, status_code=status.HTTP_201_CREATED)
 def invite_member(
@@ -236,6 +323,9 @@ def invite_member(
 
     email_lower = invite.email.strip().lower()
     invitee = db.query(User).filter(User.email == email_lower).first()
+    _drop_expired_invite(db, workspace_id, email_lower, invitee)
+
+    refuse_if_no_seat(db, _owner_of(db, workspace) or current_user)
 
     if invitee:
         if _get_membership(db, workspace_id, invitee.id):
@@ -244,7 +334,8 @@ def invite_member(
                 detail="User is already a member of, or already has a pending invite to, this workspace.",
             )
         membership = Membership(
-            user_id=invitee.id, workspace_id=workspace_id, role=invite.role, status="pending_acceptance"
+            user_id=invitee.id, workspace_id=workspace_id, role=invite.role, status="pending_acceptance",
+            invited_at=utcnow()
         )
         db.add(membership)
         commit_or_conflict(
@@ -280,63 +371,112 @@ def invite_member(
     return _invite_to_member_response(ws_invite)
 
 
-@router.get("/{workspace_id}/members", response_model=MemberPageResponse)
+@router.get(
+    "/{workspace_id}/members",
+    response_model=Union[List[MemberResponse], MemberPageResponse],
+)
 def list_members(
     workspace_id: uuid.UUID,
-    limit: int = Query(default=100, ge=1, le=100, description="Page size (maximum 100)."),
-    cursor: str | None = Query(default=None, max_length=128, description="Cursor from the previous page."),
+    limit: int | None = Query(default=None, ge=1, le=100, description="Page size (maximum 100)."),
+    cursor: str | None = Query(default=None, max_length=512, description="Cursor from the previous page."),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Lists a page of members and pending invites for the workspace."""
+    """Lists members, returning a page envelope only when pagination is requested."""
     _require_member(db, workspace_id, current_user.id)
 
-    membership_query = db.query(Membership).filter(Membership.workspace_id == workspace_id)
+    if limit is None and cursor is None:
+        memberships = (
+            db.query(Membership)
+            .join(Membership.user)
+            .options(contains_eager(Membership.user))
+            .filter(Membership.workspace_id == workspace_id)
+            .order_by(func.lower(User.email), Membership.user_id)
+            .all()
+        )
+        invites = (
+            db.query(WorkspaceInvite)
+            .filter(WorkspaceInvite.workspace_id == workspace_id)
+            .order_by(func.lower(WorkspaceInvite.email), WorkspaceInvite.id)
+            .all()
+        )
+        rows = [
+            (membership.user.email.lower(), 0, str(membership.user_id), _to_member_response(membership))
+            for membership in memberships
+        ]
+        rows.extend(
+            (invite.email.lower(), 1, str(invite.id), _invite_to_member_response(invite))
+            for invite in invites
+        )
+        rows.sort(key=lambda row: row[:3])
+        return [row[3] for row in rows]
+
+    page_size = limit or 100
+    member_email = func.lower(User.email)
+    invite_email = func.lower(WorkspaceInvite.email)
+    membership_query = (
+        db.query(Membership)
+        .join(Membership.user)
+        .options(contains_eager(Membership.user))
+        .filter(Membership.workspace_id == workspace_id)
+    )
     invite_query = db.query(WorkspaceInvite).filter(WorkspaceInvite.workspace_id == workspace_id)
+    cursor_email: str | None = None
     cursor_kind: str | None = None
     cursor_id: uuid.UUID | None = None
     if cursor is not None:
-        cursor_kind, cursor_id = _decode_member_cursor(cursor)
+        cursor_email, cursor_kind, cursor_id = _decode_member_cursor(cursor)
 
-    total = membership_query.count() + invite_query.count()
-
-    memberships = []
-    invites = []
-    has_more = False
-
-    if cursor_kind != "i":
-        page_memberships = membership_query.options(joinedload(Membership.user))
+        after_member = member_email > cursor_email
         if cursor_kind == "m":
-            page_memberships = page_memberships.filter(Membership.user_id > cursor_id)
-        fetched_memberships = page_memberships.order_by(Membership.user_id).limit(limit + 1).all()
-        has_more_memberships = len(fetched_memberships) > limit
-        memberships = fetched_memberships[:limit]
-        has_more = has_more_memberships
+            after_member = or_(
+                after_member,
+                and_(member_email == cursor_email, Membership.user_id > cursor_id),
+            )
+        membership_query = membership_query.filter(after_member)
 
-        if not has_more_memberships:
-            invite_slots = limit - len(memberships)
-            page_invites = invite_query.order_by(WorkspaceInvite.id)
-            if invite_slots:
-                fetched_invites = page_invites.limit(invite_slots + 1).all()
-                has_more = len(fetched_invites) > invite_slots
-                invites = fetched_invites[:invite_slots]
-            else:
-                has_more = page_invites.limit(1).first() is not None
-    else:
-        page_invites = invite_query.filter(WorkspaceInvite.id > cursor_id).order_by(WorkspaceInvite.id)
-        fetched_invites = page_invites.limit(limit + 1).all()
-        has_more = len(fetched_invites) > limit
-        invites = fetched_invites[:limit]
+        after_invite = invite_email > cursor_email
+        if cursor_kind == "m":
+            after_invite = or_(after_invite, invite_email == cursor_email)
+        else:
+            after_invite = or_(
+                after_invite,
+                and_(invite_email == cursor_email, WorkspaceInvite.id > cursor_id),
+            )
+        invite_query = invite_query.filter(after_invite)
 
+    total = (
+        db.query(Membership)
+        .filter(Membership.workspace_id == workspace_id)
+        .count()
+        + db.query(WorkspaceInvite)
+        .filter(WorkspaceInvite.workspace_id == workspace_id)
+        .count()
+    )
+
+    fetched_memberships = membership_query.order_by(member_email, Membership.user_id).limit(page_size + 1).all()
+    fetched_invites = invite_query.order_by(invite_email, WorkspaceInvite.id).limit(page_size + 1).all()
+    rows = [
+        (membership.user.email.lower(), 0, str(membership.user_id), "m", membership)
+        for membership in fetched_memberships
+    ]
+    rows.extend(
+        (invite.email.lower(), 1, str(invite.id), "i", invite)
+        for invite in fetched_invites
+    )
+    rows.sort(key=lambda row: row[:3])
+    has_more = len(rows) > page_size
+    page = rows[:page_size]
     next_cursor = None
     if has_more:
-        if invites:
-            next_cursor = _encode_member_cursor("i", invites[-1].id)
-        elif memberships:
-            next_cursor = _encode_member_cursor("m", memberships[-1].user_id)
+        email, _, _, kind, item = page[-1]
+        item_id = item.user_id if kind == "m" else item.id
+        next_cursor = _encode_member_cursor(email, kind, item_id)
 
-    items = [_to_member_response(m) for m in memberships]
-    items.extend(_invite_to_member_response(i) for i in invites)
+    items = [
+        _to_member_response(item) if kind == "m" else _invite_to_member_response(item)
+        for _, _, _, kind, item in page
+    ]
     return MemberPageResponse(items=items, total=total, next_cursor=next_cursor)
 
 
@@ -383,6 +523,82 @@ def update_member_role(
     db.commit()
     db.refresh(membership)
     return _to_member_response(membership)
+
+
+@router.post("/{workspace_id}/owner", response_model=MyWorkspaceResponse)
+def transfer_ownership(
+    workspace_id: uuid.UUID,
+    payload: OwnerTransfer,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Hand the workspace to another active member. Owner only.
+
+    The new owner becomes an admin and the workspace counts against their plan
+    from then on, so the move is refused when their plan has no room for it.
+    The previous owner stays on as an admin, and can leave afterwards like
+    anyone else.
+    """
+    membership = _require_admin(db, workspace_id, current_user.id)
+    workspace = (
+        db.query(Workspace)
+        .filter(Workspace.id == workspace_id)
+        .with_for_update()
+        .first()
+    )
+    if not workspace:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
+    if workspace.created_by != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the workspace owner can hand it over.",
+        )
+    if payload.user_id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You already own this workspace.",
+        )
+
+    target = _get_membership(db, workspace_id, payload.user_id)
+    if not target or target.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Only an active member of this workspace can become its owner.",
+        )
+
+    new_owner = target.user
+    hold_account(db, new_owner)
+    tier = new_owner.tier or "free"
+    room = allowance(db, new_owner, "workspaces")
+    if room is not None and workspaces_used(db, new_owner) >= room:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=f"{new_owner.email} has no room for another workspace on the {tier} plan.",
+        )
+    arriving = (
+        db.query(Membership)
+        .filter(
+            Membership.workspace_id == workspace_id,
+            Membership.status == "active",
+            Membership.user_id != new_owner.id,
+        )
+        .count()
+    )
+    arriving += invites_waiting_in(db, workspace_id)
+    ceiling = allowance(db, new_owner, "members")
+    held = members_used(db, new_owner) + invites_waiting(db, new_owner)
+    if ceiling is not None and held + arriving > ceiling:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=f"{new_owner.email} has no room for this many members on the {tier} plan.",
+        )
+
+    target.role = "admin"
+    workspace.created_by = new_owner.id
+    db.commit()
+    db.refresh(workspace)
+    db.refresh(membership)
+    return _to_my_workspace_response(workspace, membership)
 
 
 @router.delete("/{workspace_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -488,10 +704,42 @@ def approve_member(
             detail="There's no join request awaiting approval for this member.",
         )
 
+    owner = _owner_of(db, membership.workspace)
+    if owner is not None:
+        refuse_if_no_seat(db, owner)
+
     membership.status = "active"
     db.commit()
     db.refresh(membership)
     return _to_member_response(membership)
+
+
+def _commit_or_expired(db: Session, membership: Membership) -> None:
+    """Commit this invite write, or 410 if the expiry sweep removed the row.
+
+    The pending membership is loaded and then written later. The sweep can
+    delete that row in between, on its own transaction. The UPDATE or DELETE
+    then matches nothing and SQLAlchemy raises ``StaleDataError``. A missing
+    row is the expired-invite outcome. A stale write that leaves the row in
+    place is not, and every other database error propagates unchanged.
+    """
+    user_id = membership.user_id
+    workspace_id = membership.workspace_id
+    try:
+        db.commit()
+    except StaleDataError:
+        db.rollback()
+        still_there = (
+            db.query(Membership.user_id)
+            .filter(Membership.user_id == user_id, Membership.workspace_id == workspace_id)
+            .first()
+        )
+        if still_there is None:
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="This invite has expired.",
+            ) from None
+        raise
 
 
 @router.post("/{workspace_id}/members/me/accept", response_model=MemberResponse)
@@ -500,8 +748,21 @@ def accept_invite(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Accepts a direct email invite sent to the current user."""
-    membership = _get_membership(db, workspace_id, current_user.id)
+    """Accept a direct email invite sent to the current user.
+
+    The row is locked for the decision, so on PostgreSQL the expiry sweep
+    cannot delete it until this request finishes. An invite past
+    ``INVITE_EXPIRY_DAYS`` is removed and refused. If the sweep still wins the
+    race and the pending row is gone before the write commits, the response is
+    the same expired-invite refusal rather than a stale-row error.
+    """
+    membership = (
+        db.query(Membership)
+        .filter(Membership.workspace_id == workspace_id, Membership.user_id == current_user.id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
     if not membership:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No invite found for this workspace.")
     if membership.status != "pending_acceptance":
@@ -509,9 +770,17 @@ def accept_invite(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="There's no pending invite for you to accept in this workspace.",
         )
+    if invites.is_expired(membership.invited_at):
+        db.delete(membership)
+        _commit_or_expired(db, membership)
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="This invite has expired.")
+
+    owner = _owner_of(db, membership.workspace)
+    if owner is not None and owner.id != current_user.id:
+        refuse_if_full(db, owner)
 
     membership.status = "active"
-    db.commit()
+    _commit_or_expired(db, membership)
     db.refresh(membership)
     return _to_member_response(membership)
 

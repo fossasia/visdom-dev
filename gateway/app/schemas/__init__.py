@@ -36,6 +36,7 @@ class UserResponse(UserBase):
     tier: str
     is_active: bool
     created_at: datetime.datetime
+    last_login_at: Optional[datetime.datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -52,10 +53,52 @@ class GeneratedUsernameResponse(BaseModel):
     username: str
 
 
+class PasswordResetRequest(BaseModel):
+    email: EmailStr = Field(..., max_length=100)
+
+
+class PasswordResetRequested(BaseModel):
+    email_enabled: bool
+    support_contact: str
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=100)
+    new_password: str = Field(..., min_length=6, max_length=100)
+
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(..., min_length=1, max_length=200)
+    password: str = Field(..., min_length=6, max_length=100)
+
+
+class AccountDeletionRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=100)
+
+
+class DeletionWorkspace(BaseModel):
+    id: uuid.UUID
+    name: str
+    slug: str
+    reason: Optional[str] = None
+
+
+class DeletionPreview(BaseModel):
+    grace_days: int
+    blockers: List[DeletionWorkspace]
+    leaving_with: List[DeletionWorkspace]
+    renewing_plan: Optional[str] = None
+
+
+class DeletionScheduled(BaseModel):
+    delete_after: datetime.datetime
+
+
 # --- TOKEN SCHEMAS ---
 class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    deletion_cancelled: bool = False
 
 
 
@@ -111,6 +154,8 @@ class PlanLimits(BaseModel):
     workspaces: Optional[int] = None
     members: Optional[int] = None
     api_keys: Optional[int] = None
+    storage_mb: Optional[int] = None
+    workspace_storage_mb: Optional[int] = None
 
 
 class PlanResponse(BaseModel):
@@ -120,6 +165,7 @@ class PlanResponse(BaseModel):
     limits: PlanLimits
     retention_days: Optional[int] = None
     features: List[str]
+    checkout: bool = False
 
 
 class UsageMetric(BaseModel):
@@ -131,13 +177,41 @@ class SubscriptionUsage(BaseModel):
     workspaces: UsageMetric
     members: UsageMetric
     api_keys: UsageMetric
+    storage: UsageMetric
+
+
+class BillingState(BaseModel):
+    enabled: bool
+    status: Optional[str] = None
+    plan_id: Optional[str] = None
+    renews_at: Optional[datetime.datetime] = None
+    ends_at: Optional[datetime.datetime] = None
+    can_manage: bool = False
 
 
 class SubscriptionResponse(BaseModel):
     tier: str
     plan: PlanResponse
     usage: SubscriptionUsage
+    support_contact: Optional[str] = None
+    limits_bypassed: bool = False
+    billing: BillingState
 
 
 class SubscriptionUpdate(BaseModel):
-    tier: Literal["free", "pro", "enterprise"]
+    tier: str = Field(..., min_length=1, max_length=40)
+
+
+class CheckoutStarted(BaseModel):
+    session_id: str
+    client_secret: str
+    publishable_key: str
+
+
+class CheckoutStatus(BaseModel):
+    status: Optional[str] = None
+    subscription: SubscriptionResponse
+
+
+class PortalLink(BaseModel):
+    url: str

@@ -1,10 +1,16 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
+import LegalPage from './pages/LegalPage';
+import { COOKIES, PRIVACY } from './content/legal';
 import Dashboard from './pages/Dashboard';
 import JoinWorkspace from './pages/JoinWorkspace';
+import Start from './pages/Start';
+import NotFound from './pages/NotFound';
 
 function App() {
   return (
@@ -12,10 +18,14 @@ function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/privacy" element={<LegalPage title="Privacy" sections={PRIVACY} />} />
+        <Route path="/cookies" element={<LegalPage title="Cookies" sections={COOKIES} />} />
         <Route
           path="/"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute signedOut={<Start />}>
               <Dashboard />
             </ProtectedRoute>
           }
@@ -28,8 +38,7 @@ function App() {
             </ProtectedRoute>
           }
         />
-        {/* Catch-all redirects to Dashboard */}
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </BrowserRouter>
   );

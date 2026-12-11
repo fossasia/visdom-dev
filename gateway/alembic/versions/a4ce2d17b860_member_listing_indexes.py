@@ -11,7 +11,7 @@ from alembic import op
 
 
 revision: str = "a4ce2d17b860"
-down_revision: Union[str, Sequence[str], None] = "c6a1e3f8d247"
+down_revision: Union[str, Sequence[str], None] = "f5a892e41cb7"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

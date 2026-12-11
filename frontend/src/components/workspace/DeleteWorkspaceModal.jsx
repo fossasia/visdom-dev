@@ -37,7 +37,7 @@ const DeleteWorkspaceModal = ({ workspace, onClose, onDeleted }) => {
         <span className="gc-modal-title gc-text-danger">
           Delete Workspace
         </span>
-        <button className="gc-modal-close" onClick={onClose} type="button">
+        <button className="gc-modal-close" onClick={onClose} type="button" aria-label="Close">
           <X size={16} />
         </button>
       </div>
@@ -46,8 +46,8 @@ const DeleteWorkspaceModal = ({ workspace, onClose, onDeleted }) => {
         <AlertTriangle size={16} className="gc-warning-icon" />
         <p className="gc-warning-text">
           This action <strong>cannot be undone</strong>. This will permanently delete the{' '}
-          <strong>{workspace.name}</strong> workspace, along with all of its memberships, API access, and shared
-          links.
+          <strong>{workspace.name}</strong> workspace, along with all of its plots, memberships, API access, and
+          shared links.
         </p>
       </div>
 

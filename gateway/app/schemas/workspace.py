@@ -38,6 +38,7 @@ class MyWorkspaceResponse(WorkspaceResponse):
     their membership-specific role and starred flag alongside the workspace."""
     role: str
     starred: bool
+    is_active: bool = True
 
 
 class StarredUpdate(BaseModel):
@@ -76,6 +77,19 @@ class PendingInviteResponse(BaseModel):
 
 class MemberRoleUpdate(BaseModel):
     role: RoleLiteral
+
+
+class OwnerTransfer(BaseModel):
+    user_id: uuid.UUID
+
+
+class RetentionNotice(BaseModel):
+    plan: Optional[str] = None
+    days: Optional[int] = None
+    state: Literal["forever", "not_enforced", "scheduled", "active"]
+    starts_on: Optional[datetime.date] = None
+    warn_days: int
+    expiring: Optional[List[str]] = None
 
 
 # --- SHARED LINK SCHEMAS ---
