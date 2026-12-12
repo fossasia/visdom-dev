@@ -276,6 +276,12 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
             detail="This session has been logged out.",
         )
 
+    # Advance the session generation before issuing the replacement pair. This
+    # makes refresh tokens single-use: the token just presented no longer
+    # matches the user's generation if it is replayed later.
+    user.token_version = (user.token_version or 0) + 1
+    db.commit()
+
     # Rotate both access and refresh tokens
     claims = session_claims(user)
     new_access_token = create_access_token(data=claims)
