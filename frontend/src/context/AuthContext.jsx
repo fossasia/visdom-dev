@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { clearAppStorage } from '../utils/storage';
 import { clearRequestCache } from '../utils/requestCache';
@@ -13,6 +13,22 @@ const resetClientState = () => {
 
 const AUTH_CHECK_TIMEOUT_MS = 10000;
 
+async function restoreSession() {
+  try {
+    const refreshed = await axios.post('/api/v1/auth/refresh', {}, {
+      withCredentials: true, timeout: AUTH_CHECK_TIMEOUT_MS,
+    });
+    const token = refreshed.data.access_token;
+    const profile = await axios.get('/api/v1/auth/me', {
+      headers: { Authorization: `Bearer ${token}` },
+      timeout: AUTH_CHECK_TIMEOUT_MS,
+    });
+    return { token, user: profile.data };
+  } catch {
+    return null;
+  }
+}
+
 // eslint-disable-next-line react-refresh/only-export-components
 export const api = axios.create({
   baseURL: '/api/v1',
@@ -23,6 +39,11 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [accessToken, setAccessToken] = useState(null);
   const [loading, setLoading] = useState(true);
+  const initialSession = useRef(null);
+  const checkInitialSession = useCallback(() => {
+    if (!initialSession.current) initialSession.current = restoreSession();
+    return initialSession.current;
+  }, []);
 
   useEffect(() => {
     const requestInterceptor = api.interceptors.request.use(
@@ -73,29 +94,19 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   useEffect(() => {
-    const initializeAuth = async () => {
-      try {
-        const refreshResponse = await axios.post('/api/v1/auth/refresh', {}, { withCredentials: true, timeout: AUTH_CHECK_TIMEOUT_MS });
-        const initialToken = refreshResponse.data.access_token;
-        setAccessToken(initialToken);
-        
-        const userResponse = await axios.get('/api/v1/auth/me', {
-          headers: { Authorization: `Bearer ${initialToken}` },
-          timeout: AUTH_CHECK_TIMEOUT_MS,
-        });
-        setUser(userResponse.data);
-      } catch (e) { // eslint-disable-line no-unused-vars
-        setUser(null);
-        setAccessToken(null);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    initializeAuth();
-  }, []);
+    let active = true;
+    checkInitialSession().then((session) => {
+      if (!active) return;
+      setAccessToken(session?.token ?? null);
+      setUser(session?.user ?? null);
+      setLoading(false);
+    });
+    return () => { active = false; };
+  }, [checkInitialSession]);
 
   const login = async (email, password) => {
+    // A refresh rotates both cookies, so it must finish before new credentials are sent.
+    await checkInitialSession();
     resetClientState();
 
     const params = new URLSearchParams();
@@ -123,6 +134,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = async () => {
+    await checkInitialSession();
     try {
       await api.post('/auth/logout');
     } catch (e) {  

@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app import payments
 from app.admin import activity
 from app.admin.activity import FilesKept, drop_workspace
+from app.admin.identity import active_staff, lock_user
 from app.database import SessionLocal
 from app.models import AdminAction, Membership, User, Workspace, WorkspaceInvite, utcnow
 from app.retention import only_sweep
@@ -93,15 +94,14 @@ def delete_after(user: User) -> datetime.datetime | None:
     return requested + datetime.timedelta(days=GRACE_DAYS)
 
 
-def lock_user(db: Session, user_id, *conditions, skip_locked=False) -> User | None:
-    """Lock and reload the account only if it still meets the caller's conditions."""
-    return (
-        db.query(User)
-        .filter(User.id == user_id, *conditions)
-        .with_for_update(skip_locked=skip_locked)
-        .populate_existing()
-        .one_or_none()
-    )
+class ActiveStaff(RuntimeError):
+    """Staff access must be stopped before the dashboard account can be closed."""
+
+
+def _require_staff_access_stopped(db: Session, user: User) -> None:
+    """Call while holding the dashboard account lock, before changing billing or access."""
+    if active_staff(db, user.id) is not None:
+        raise ActiveStaff(user.email)
 
 
 def request(db: Session, user: User) -> datetime.datetime | None:
@@ -121,6 +121,7 @@ def request(db: Session, user: User) -> datetime.datetime | None:
     )
     if user is None:
         return None
+    _require_staff_access_stopped(db, user)
     try:
         payments.stop_renewing(db, user)
     except (payments.PaymentsDown, payments.PaymentsOff):
@@ -184,6 +185,8 @@ def erase(db: Session, user_id, now: datetime.datetime | None = None) -> dict | 
         return None
     try:
         return remove(db, user, f"asked for by the account holder {GRACE_DAYS} days earlier")
+    except ActiveStaff as exc:
+        logging.warning("account %s is due for deletion but %s still has staff access", user_id, exc)
     except StillNeeded as exc:
         logging.warning("account %s is due for deletion but still runs %s", user_id, exc)
     except FilesKept as exc:
@@ -211,6 +214,7 @@ def _commit_removal_state(db: Session, user: User) -> None:
 
 def _prepare_removal(db: Session, user: User) -> list[Workspace]:
     """Check workspace ownership and stop billing while the account is locked."""
+    _require_staff_access_stopped(db, user)
     state = standing(db, user)
     if state["blockers"]:
         raise StillNeeded(", ".join(ws.slug for ws, _ in state["blockers"]))
@@ -301,6 +305,7 @@ def trash(db: Session, user_id, by: str | None) -> str | None:
     user = lock_user(db, user_id, User.trashed_at.is_(None), User.plot_removal_started_at.is_(None))
     if user is None:
         return None
+    _require_staff_access_stopped(db, user)
     email = user.email
     user.trashed_at = utcnow()
     user.trashed_by = by
