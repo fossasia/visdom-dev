@@ -44,12 +44,17 @@ fetchLinks();
 
   const handleCreate = async (e) => {
     e.preventDefault();
+    const expiresAt = resolveExpiresAt(expiryPreset, customExpiresAt);
+    if (expiryPreset !== 'none' && expiresAt === null) {
+      setError('Enter a valid expiration date.');
+      return;
+    }
     setSubmitting(true);
     setError('');
     try {
       const response = await api.post(`/workspaces/${workspaceId}/share`, {
         role,
-        expires_at: resolveExpiresAt(expiryPreset, customExpiresAt),
+        expires_at: expiresAt,
         password: password.trim() || null,
         invite_email: inviteEmail.trim() || null,
       });
