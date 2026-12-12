@@ -1,7 +1,6 @@
 /* Copyright 2017-present, The Visdom Authors */
 
-import { act, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -49,22 +48,20 @@ afterEach(() => {
 
 describe('Register', () => {
   it('does not let a stale availability response replace the latest result', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(
       <MemoryRouter>
         <Register />
       </MemoryRouter>
     );
 
-    await user.click(screen.getByRole('button', { name: 'Choose my own' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose my own' }));
     const usernameInput = screen.getByPlaceholderText('your_username');
-    await user.type(usernameInput, 'older_name');
+    fireEvent.change(usernameInput, { target: { value: 'older_name' } });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(400);
     });
 
-    await user.clear(usernameInput);
-    await user.type(usernameInput, 'latest_name');
+    fireEvent.change(usernameInput, { target: { value: 'latest_name' } });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(400);
     });
