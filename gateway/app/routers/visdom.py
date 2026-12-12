@@ -8,7 +8,7 @@ the programmatic write path (API key) and the browser read path (session token).
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.dependencies import (
@@ -24,6 +24,11 @@ router = APIRouter(prefix="/visdom", tags=["visdom"])
 
 
 class VisdomResolveRequest(BaseModel):
+    # Do not silently discard a caller-supplied workspace identifier. In
+    # particular, accepting a valid slug while ignoring a foreign workspace ID
+    # could make an ambiguous or cross-tenant request look successful.
+    model_config = ConfigDict(extra="forbid")
+
     workspace_slug: str
 
 
