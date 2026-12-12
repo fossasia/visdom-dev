@@ -25,8 +25,38 @@ x-visdom: &visdom
     VISDOM_BASE_URL: ${VISDOM_BASE_URL}
     VISDOM_ENV_PATH: ${VISDOM_ENV_PATH}
     VISDOM_GATEWAY_URL: http://gateway:${GATEWAY_PORT}
+    VISDOM_PROXY_URL: http://proxy:${NGINX_PORT}
+    VISDOM_OWNERSHIP_INTERVAL: ${VISDOM_OWNERSHIP_INTERVAL:-30}
+    VISDOM_INTERNAL_READ_KEYS: ${VISDOM_INTERNAL_READ_KEY:?set VISDOM_INTERNAL_READ_KEY in .env},${VISDOM_INTERNAL_READ_KEY_PREVIOUS:-}
+    VISDOM_INTERNAL_ADMIN_KEYS: ${VISDOM_INTERNAL_ADMIN_KEY:?set VISDOM_INTERNAL_ADMIN_KEY in .env},${VISDOM_INTERNAL_ADMIN_KEY_PREVIOUS:-}
+  entrypoint: ["python", "-m", "visdom.server"]
+  command:
+    - -port
+    - ${VISDOM_PORT}
+    - -base_url
+    - ${VISDOM_BASE_URL}
+    - -env_path
+    - ${VISDOM_ENV_PATH}
+    - -internal_port
+    - ${VISDOM_INTERNAL_PORT}
+    - -internal_ssl_certfile
+    - /internal-tls/internal.crt
+    - -internal_ssl_keyfile
+    - /internal-tls/internal.key
   volumes:
     - visdom_data:${VISDOM_ENV_PATH}
+    - type: bind
+      source: ./deploy/internal-tls/internal.crt
+      target: /internal-tls/internal.crt
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ./deploy/internal-tls/internal.key
+      target: /internal-tls/internal.key
+      read_only: true
+      bind:
+        create_host_path: false
   depends_on:
     - gateway
 
@@ -59,12 +89,41 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       COOKIE_SECURE: ${COOKIE_SECURE}
       FRONTEND_URL: ${FRONTEND_URL}
+      SUPPORT_CONTACT: ${SUPPORT_CONTACT:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Visdom}
       PORT: ${GATEWAY_PORT}
       GATEWAY_WORKERS: ${GATEWAY_WORKERS:-1}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
       ADMIN_ENABLED: ${ADMIN_ENABLED:-False}
       ADMIN_SECRET: ${ADMIN_SECRET:-}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-5}
+      VISDOM_SERVERS: ${VISDOM_SERVERS}
+      VISDOM_INTERNAL_PORT: ${VISDOM_INTERNAL_PORT}
+      VISDOM_INTERNAL_READ_KEY: ${VISDOM_INTERNAL_READ_KEY:?set VISDOM_INTERNAL_READ_KEY in .env}
+      VISDOM_INTERNAL_ADMIN_KEY: ${VISDOM_INTERNAL_ADMIN_KEY:?set VISDOM_INTERNAL_ADMIN_KEY in .env}
+      RETENTION_SWEEP_HOURS: ${RETENTION_SWEEP_HOURS:-24}
+      ACCOUNT_DELETION_HOURS: ${ACCOUNT_DELETION_HOURS:-6}
+      KEY_REVOKE_HOURS: ${KEY_REVOKE_HOURS:-24}
+      INVITE_EXPIRY_DAYS: ${INVITE_EXPIRY_DAYS:-30}
+      RETENTION_ENFORCE: ${RETENTION_ENFORCE:-False}
+      RETENTION_STARTS: ${RETENTION_STARTS:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      VISDOM_INTERNAL_CA: /internal-tls/internal-ca.pem
+      ADMIN_ENVIRONMENT: ${ADMIN_ENVIRONMENT:-}
+    volumes:
+      - type: bind
+        source: ./deploy/internal-tls/internal-ca.pem
+        target: /internal-tls/internal-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       db:
         condition: service_healthy
@@ -92,7 +151,7 @@ services:
       GATEWAY_PORT: ${GATEWAY_PORT}
       VISDOM_SERVERS: ${VISDOM_SERVERS}
     ports:
-      - "${PUBLIC_PORT}:${NGINX_PORT}"
+      - "${PUBLIC_HOST:-127.0.0.1}:${PUBLIC_PORT}:${NGINX_PORT}"
     depends_on:
       - gateway
       - visdom-1

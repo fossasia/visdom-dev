@@ -1,24 +1,29 @@
 /* Copyright 2017-present, The Visdom Authors */
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth, api } from '../context/AuthContext';
-import { Building2, CreditCard, Key, LineChart, Link2, LogOut, User, Users } from 'lucide-react';
+import { Building2, CreditCard, Gauge, Key, LineChart, Link2, LogOut, User, Users } from 'lucide-react';
 import WorkspaceSwitcher from '../components/workspace/WorkspaceSwitcher';
 import WorkspaceSettingsTab from '../components/workspace/WorkspaceSettingsTab';
 import MembersTab from '../components/workspace/MembersTab';
 import SharedLinksTab from '../components/workspace/SharedLinksTab';
 import KeysTab from '../components/workspace/KeysTab';
 import BillingTab from '../components/workspace/BillingTab';
+import UsageTab from '../components/workspace/UsageTab';
 import PendingInvitesBanner from '../components/workspace/PendingInvitesBanner';
+import RetentionBanner from '../components/workspace/RetentionBanner';
+import SuspendedBanner from '../components/workspace/SuspendedBanner';
 import ProfileModal from '../components/ProfileModal';
 import { readScoped, writeScoped } from '../utils/storage';
 import { cachedGet, invalidate } from '../utils/requestCache';
 import { pickActiveWorkspace, requestedWorkspaceSlug } from '../utils/activeWorkspace';
+import usePageTitle from '../hooks/usePageTitle';
 
 const TABS = [
   { id: 'workspaces', label: 'Workspaces', icon: Building2 },
   { id: 'members', label: 'Members', icon: Users },
   { id: 'keys', label: 'Keys & API', icon: Key },
   { id: 'shared', label: 'Shared Links', icon: Link2 },
+  { id: 'usage', label: 'Usage', icon: Gauge },
   { id: 'billing', label: 'Billing', icon: CreditCard },
 ];
 
@@ -35,11 +40,45 @@ const Dashboard = () => {
   const [pendingInvites, setPendingInvites] = useState([]);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [activeTab, setActiveTab] = useState(() => {
+    const asked = new URLSearchParams(window.location.search).get('tab');
+    if (asked && TAB_IDS.has(asked)) return asked;
     const stored = readScoped(ACTIVE_TAB_STORAGE_KEY, user?.id);
     return stored && TAB_IDS.has(stored) ? stored : DEFAULT_TAB;
   });
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('tab')) return;
+    params.delete('tab');
+    const rest = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
+  }, []);
+
+  usePageTitle(activeWorkspace?.name || 'Dashboard');
+
   const isAdmin = activeWorkspace?.role === 'admin';
+  const activeWorkspaceId = activeWorkspace?.id;
+  const [retention, setRetention] = useState(null);
+
+  useEffect(() => {
+    if (!activeWorkspaceId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setRetention(null);
+      return undefined;
+    }
+    let live = true;
+    const key = `/workspaces/${activeWorkspaceId}/retention`;
+    cachedGet(key, () => api.get(key).then((res) => res.data))
+      .then((data) => {
+        if (live) setRetention(data);
+      })
+      .catch(() => {
+        if (live) setRetention(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [activeWorkspaceId]);
 
   useEffect(() => {
     writeScoped(ACTIVE_TAB_STORAGE_KEY, user?.id, activeTab);
@@ -110,6 +149,7 @@ fetchWorkspaces();
   };
 
   const needsWorkspace = WORKSPACE_SCOPED_TABS.has(activeTab) && !activeWorkspace;
+  const canVisualize = Boolean(activeWorkspace) && activeWorkspace.is_active !== false;
 
   return (
     <div className="gc-shell">
@@ -147,15 +187,17 @@ fetchWorkspaces();
 
           <a
             className="gc-tab gc-tab-viz"
-            href={activeWorkspace ? `/vis/w/${activeWorkspace.slug}/` : undefined}
-            aria-disabled={!activeWorkspace}
+            href={canVisualize ? `/vis/w/${activeWorkspace.slug}/` : undefined}
+            aria-disabled={!canVisualize}
             onClick={(e) => {
-              if (!activeWorkspace) e.preventDefault();
+              if (!canVisualize) e.preventDefault();
             }}
             title={
-              activeWorkspace
+              canVisualize
                 ? `Open ${activeWorkspace.name}'s visualizations`
-                : 'Select a workspace to open its visualizations'
+                : activeWorkspace
+                  ? `${activeWorkspace.name} is suspended`
+                  : 'Select a workspace to open its visualizations'
             }
           >
             <LineChart size={15} />
@@ -190,6 +232,9 @@ fetchWorkspaces();
           onDeclined={handleInviteDeclined}
         />
 
+        <SuspendedBanner workspace={activeWorkspace} />
+        {activeTab !== 'workspaces' && <RetentionBanner workspace={activeWorkspace} notice={retention} />}
+
         {needsWorkspace ? (
           <section className="gc-panel">
             <div className="gc-empty">
@@ -205,6 +250,7 @@ fetchWorkspaces();
                 workspace={activeWorkspace}
                 isAdmin={isAdmin}
                 currentUserId={user?.id}
+                retention={retention}
                 onDeleted={handleWorkspaceRemoved}
                 onLeave={handleWorkspaceRemoved}
               />
@@ -216,6 +262,7 @@ fetchWorkspaces();
                 currentUserId={user?.id}
                 isAdmin={isAdmin}
                 ownerId={activeWorkspace.created_by}
+                onOwnerChanged={handleWorkspaceUpdated}
               />
             )}
 
@@ -227,6 +274,7 @@ fetchWorkspaces();
               <SharedLinksTab workspaceId={activeWorkspace.id} isAdmin={isAdmin} />
             )}
 
+            {activeTab === 'usage' && <UsageTab />}
             {activeTab === 'billing' && <BillingTab />}
           </>
         )}

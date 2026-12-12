@@ -56,6 +56,9 @@ class Plan(Base):
     limits = Column(JSON, nullable=False, default=dict)
     features = Column(JSON, nullable=False, default=list)
     retention_days = Column(Integer, nullable=True)
+    stripe_price_id = Column(String, nullable=True)
+
+    __table_args__ = (UniqueConstraint("stripe_price_id", name="uq_plans_stripe_price_id"),)
 
 
 class User(Base):
@@ -65,7 +68,7 @@ class User(Base):
     email = Column(String, unique=True, index=True, nullable=False)
     username = Column(String, unique=True, index=True, nullable=False)
     password_hash = Column(String, nullable=False)
-    stripe_customer_id = Column(String, nullable=True)
+    stripe_customer_id = Column(String, nullable=True, index=True)
     tier = Column(String, ForeignKey("plans.id", name="fk_users_tier_plans"), default="free")
     is_staff = Column(Boolean, default=False)
     is_active = Column(Boolean, default=True, nullable=False, server_default="true")
@@ -73,8 +76,11 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow)
     last_login_at = Column(DateTime(timezone=True), nullable=True)
     deletion_requested_at = Column(DateTime(timezone=True), nullable=True)
+    bypass_limits = Column(Boolean, default=False, nullable=False, server_default="false")
     trashed_at = Column(DateTime(timezone=True), nullable=True)
     trashed_by = Column(String, nullable=True)
+    active_before_trash = Column(Boolean, nullable=True)
+    plot_removal_started_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_users_username_lower", func.lower(username), unique=True),
@@ -82,6 +88,22 @@ class User(Base):
 
     api_keys = relationship("APIKey", back_populates="owner", cascade="all, delete-orphan")
     memberships = relationship("Membership", back_populates="user", cascade="all, delete-orphan")
+    subscriptions = relationship("Subscription", cascade="all, delete-orphan")
+
+
+class Subscription(Base):
+    __tablename__ = "subscriptions"
+
+    id = Column(String, primary_key=True)
+    user_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    plan_id = Column(String, ForeignKey("plans.id"), nullable=True)
+    price_id = Column(String, nullable=True)
+    status = Column(String, nullable=False)
+    current_period_end = Column(DateTime(timezone=True), nullable=True)
+    ends_at = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class APIKey(Base):
@@ -121,6 +143,11 @@ class Workspace(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow)
     is_active = Column(Boolean, default=True, nullable=False, server_default="true")
     trashed_at = Column(DateTime(timezone=True), nullable=True)
+    # When the last retention email went out, and which environments it, or an
+    # earlier one, named: {env id: ISO time of the first notice naming it}.
+    # Only a named environment that has had the full notice can be removed.
+    retention_warned_at = Column(DateTime(timezone=True), nullable=True)
+    retention_notice = Column(JSON(none_as_null=True), nullable=True)
 
     creator = relationship("User", foreign_keys=[created_by])
     memberships = relationship("Membership", back_populates="workspace", cascade="all, delete-orphan")
@@ -135,6 +162,11 @@ class Membership(Base):
     role = Column(String, default="member")
     starred = Column(Boolean, default=False)
     status = Column(String, nullable=False, default="active", server_default="active")
+    invited_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_memberships_status_invited_at", "status", "invited_at"),
+    )
 
     user = relationship("User", back_populates="memberships")
     workspace = relationship("Workspace", back_populates="memberships")
@@ -148,7 +180,7 @@ class WorkspaceInvite(Base):
     email = Column(String, nullable=False, index=True)
     role = Column(String, default="member")
     invited_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
-    created_at = Column(DateTime(timezone=True), default=utcnow)
+    created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
 
     __table_args__ = (
         UniqueConstraint("workspace_id", "email", name="uq_workspace_invites_workspace_email"),
@@ -238,7 +270,8 @@ class WorkspaceUsageHour(Base):
     Counters and gauges are stored side by side but do not combine the same
     way. Writes and broadcasts accumulate, so a month is their sum. Stored bytes
     is a level rather than a total, so the hour keeps the highest reading and a
-    month is the largest of those, never the sum.
+    month is the largest of those, never the sum. The latest reading is kept as
+    well, because a limit has to see space freed within the hour.
     """
 
     __tablename__ = "workspace_usage_hours"
@@ -254,6 +287,8 @@ class WorkspaceUsageHour(Base):
     broadcasts = Column(BigInteger, nullable=False, default=0, server_default="0")
     broadcast_bytes = Column(BigInteger, nullable=False, default=0, server_default="0")
     peak_bytes = Column(BigInteger, nullable=False, default=0, server_default="0")
+    current_bytes = Column(BigInteger, nullable=False, default=0, server_default="0")
+    minutes_mask = Column(BigInteger, nullable=False, default=0, server_default="0")
 
     __table_args__ = (
         Index("ix_workspace_usage_hours_hour_start", "hour_start"),
@@ -307,3 +342,25 @@ class Heartbeat(Base):
 
     name = Column(String, primary_key=True)
     beat_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class PlatformSwitch(Base):
+    """Something staff turn on or off for every account at once.
+
+    Kept in the database rather than in the environment, so turning one on is a
+    click in the admin console that takes effect on the next request, with no
+    deploy and no restart. Who last changed it is copied in as text, for the
+    same reason the audit trail copies it: the staff account may not outlive it.
+    """
+
+    __tablename__ = "platform_switches"
+
+    name = Column(String, primary_key=True)
+    is_on = Column(Boolean, nullable=False, default=False, server_default="false")
+    changed_at = Column(DateTime(timezone=True), nullable=True)
+    changed_by = Column(String, nullable=True)
+
+
+# Registers the flush hook that clears retention notice on a plan, bypass or
+# owner change. Imported last because it needs the classes above.
+from app import retention_reset  # noqa: E402,F401

@@ -1,20 +1,53 @@
 /* Copyright 2017-present, The Visdom Authors */
 import { useState } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { api, useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmContext';
 import PasswordInput from '../components/PasswordInput';
-import { resolvePostAuthTarget, redirectAfterAuth } from '../utils/helpers';
+import { useToast } from '../components/toast/useToast';
+import { parseApiError, resolvePostAuthTarget, redirectAfterAuth } from '../utils/helpers';
+import { formatMoment } from '../utils/billing';
+import { invalidate } from '../utils/requestCache';
+import usePageTitle from '../hooks/usePageTitle';
 
 const Login = () => {
+  usePageTitle('Sign in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   
   const { login } = useAuth();
+  const toast = useToast();
+  const confirm = useConfirm();
   const navigate = useNavigate();
   const location = useLocation();
   const from = resolvePostAuthTarget(location);
+
+  const offerRenewal = async () => {
+    let subscription;
+    try {
+      subscription = (await api.get('/billing/subscription')).data;
+    } catch {
+      return;
+    }
+    const { billing, plan } = subscription;
+    if (!billing?.enabled || !billing.status || !billing.ends_at) return;
+    const ok = await confirm({
+      title: 'Keep your plan?',
+      message: `Your ${plan.name} plan was set to end on ${formatMoment(billing.ends_at)}. Turn renewal back on?`,
+      confirmText: 'Keep renewing',
+      cancelText: 'Let it end',
+    });
+    if (!ok) return;
+    try {
+      const response = await api.post('/billing/renewal');
+      invalidate('/billing/subscription');
+      toast.success(`Your ${plan.name} plan renews on ${formatMoment(response.data.billing.renews_at)}.`);
+    } catch (err) {
+      toast.error(parseApiError(err, 'Could not turn renewal back on. Try it from Manage billing.'));
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -22,7 +55,11 @@ const Login = () => {
     setSubmitting(true);
     
     try {
-      await login(email, password);
+      const signedIn = await login(email, password);
+      if (signedIn?.deletion_cancelled) {
+        toast.success('Welcome back. Your account is no longer set to be deleted.', { duration: 8000 });
+        await offerRenewal();
+      }
       redirectAfterAuth(from, navigate);
     } catch (err) {
       const detail = err.response?.data?.detail;
@@ -48,8 +85,10 @@ const Login = () => {
       <div className="visdom-panel auth-panel">
         <div style={{ textAlign: 'center', marginBottom: '24px' }}>
           <h2 className="visdom-logo" style={{ fontSize: '24px', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-            <img src="/logo.svg" alt="Visdom Logo" style={{ height: '32px', width: '32px', borderRadius: '4px' }} />
-            <span>visdom</span>
+            <Link to="/" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'inherit', textDecoration: 'none' }}>
+              <img src="/logo.svg" alt="Visdom Logo" style={{ height: '32px', width: '32px', borderRadius: '4px' }} />
+              <span>visdom</span>
+            </Link>
           </h2>
           <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>Sign in to manage your workspaces</div>
         </div>
@@ -84,9 +123,14 @@ const Login = () => {
           </div>
 
           <div>
-            <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
-              Password
-            </label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '6px' }}>
+              <label style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)' }}>
+                Password
+              </label>
+              <Link to="/forgot-password" state={{ email }} style={{ fontSize: '12px', color: '#3b5998', textDecoration: 'none' }}>
+                Forgot password?
+              </Link>
+            </div>
             <PasswordInput
               required
               autoComplete="current-password"
@@ -113,6 +157,12 @@ const Login = () => {
           <Link to={`/register${location.search}`} state={{ from: location.state?.from }} style={{ color: '#3b5998', textDecoration: 'none', fontWeight: '600' }}>
             Sign up
           </Link>
+        </div>
+
+        <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '12px', color: 'var(--text-muted)' }}>
+          <Link to={`/privacy${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--text-muted)' }}>Privacy</Link>
+          {' · '}
+          <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--text-muted)' }}>Cookies</Link>
         </div>
       </div>
     </div>

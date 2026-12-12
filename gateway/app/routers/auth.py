@@ -13,6 +13,9 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app import account_deletion, invites, password_reset, payments
+from app import email as outbound
+from app.admin.activity import evict_workspace
 from app.config import settings
 from app.dependencies import (
     commit_or_conflict,
@@ -23,9 +26,17 @@ from app.dependencies import (
     resolve_active_api_key,
     user_for_access_token,
 )
-from app.models import APIKey, Membership, User, WorkspaceInvite
+from app.models import APIKey, Membership, Plan, User, WorkspaceInvite, utcnow
 from app.schemas import (
+    AccountDeletionRequest,
+    DeletionPreview,
+    DeletionScheduled,
+    DeletionWorkspace,
     GeneratedUsernameResponse,
+    PasswordChange,
+    PasswordResetConfirm,
+    PasswordResetRequest,
+    PasswordResetRequested,
     Token,
     UserCreate,
     UsernameAvailabilityResponse,
@@ -53,6 +64,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 def register(user_in: UserCreate, db: Session = Depends(get_db)):
+    """Create an account and turn its unexpired email invites into pending memberships."""
     email = user_in.email.strip().lower()
     existing_user = db.query(User).filter(User.email == email).first()
     if existing_user:
@@ -80,12 +92,16 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
 
     pending_invites = db.query(WorkspaceInvite).filter(WorkspaceInvite.email == new_user.email).all()
     for invite in pending_invites:
+        if invites.is_expired(invite.created_at):
+            db.delete(invite)
+            continue
         db.add(
             Membership(
                 user_id=new_user.id,
                 workspace_id=invite.workspace_id,
                 role=invite.role,
                 status="pending_acceptance",
+                invited_at=invite.created_at,
             )
         )
         db.delete(invite)
@@ -136,6 +152,20 @@ def update_username(
     return current_user
 
 
+def _open_session(response: Response, access_token: str, refresh_token: str) -> None:
+    """Hand the browser both cookies a signed-in session needs."""
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh_token,
+        httponly=True,
+        secure=settings.COOKIE_SECURE,
+        samesite="lax",
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+        path="/api/v1/auth",
+    )
+    _set_session_cookie(response, access_token)
+
+
 def _set_session_cookie(response: Response, access_token: str) -> None:
     """Sets a broad-path cookie carrying the access token so the nginx reverse
     proxy can gate console and visdom routes (including the visdom websocket,
@@ -162,7 +192,12 @@ def login(
     Returns an access token in the JSON body and sets the refresh token in an HTTP-only cookie.
     """
     user = db.query(User).filter(User.email == form_data.username.strip().lower()).first()
-    if not user or not verify_password(form_data.password, user.password_hash):
+    if user is not None and verify_password(form_data.password, user.password_hash):
+        # A password reset, trash action or erasure may have raced the password check.
+        user = account_deletion.lock_user(db, user.id, User.password_hash == user.password_hash)
+    else:
+        user = None
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password.",
@@ -175,24 +210,23 @@ def login(
             detail="Inactive user."
         )
 
-    # generate token payloads
+    if account_deletion.final(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account is being deleted.",
+        )
+
+    cancelled = account_deletion.cancel(user)
+    user.last_login_at = utcnow()
     claims = session_claims(user)
+    db.commit()
+
     access_token = create_access_token(data=claims)
     refresh_token = create_refresh_token(data=claims)
 
-    # set refresh token cookie
-    response.set_cookie(
-        key="refresh_token",
-        value=refresh_token,
-        httponly=True,
-        secure=settings.COOKIE_SECURE,  # HTTPS transfer in production
-        samesite="lax",
-        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
-        path="/api/v1/auth",  # scope cookie to auth endpoints
-    )
-    _set_session_cookie(response, access_token)
+    _open_session(response, access_token, refresh_token)
 
-    return {"access_token": access_token, "token_type": "bearer"}
+    return {"access_token": access_token, "token_type": "bearer", "deletion_cancelled": cancelled}
 
 
 @router.post("/refresh", response_model=Token)
@@ -247,16 +281,7 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
     new_access_token = create_access_token(data=claims)
     new_refresh_token = create_refresh_token(data=claims)
 
-    response.set_cookie(
-        key="refresh_token",
-        value=new_refresh_token,
-        httponly=True,
-        secure=settings.COOKIE_SECURE,
-        samesite="lax",
-        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
-        path="/api/v1/auth",
-    )
-    _set_session_cookie(response, new_access_token)
+    _open_session(response, new_access_token, new_refresh_token)
 
     return {"access_token": new_access_token, "token_type": "bearer"}
 
@@ -321,6 +346,75 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     return {"detail": "Successfully logged out"}
 
 
+@router.post("/forgot-password", response_model=PasswordResetRequested, status_code=status.HTTP_202_ACCEPTED)
+def forgot_password(body: PasswordResetRequest, db: Session = Depends(get_db)):
+    """Email a reset link, answering the same whether or not the account exists.
+
+    The reply says only whether this server can send email at all, so the page
+    can point to support instead of leaving someone waiting for a message that
+    will never come. It never says whether the address has an account.
+    """
+    email_enabled = outbound.configured()
+    if email_enabled:
+        user = db.query(User).filter(User.email == body.email.strip().lower()).first()
+        if user is not None and user.is_active:
+            token = password_reset.issue(db, user)
+            if token is not None:
+                outbound.send_password_reset_email(
+                    user.email,
+                    f"{settings.FRONTEND_URL}/reset-password#token={token}",
+                    password_reset.LINK_MINUTES,
+                )
+    return {"email_enabled": email_enabled, "support_contact": settings.SUPPORT_CONTACT}
+
+
+@router.post("/reset-password")
+def reset_password(body: PasswordResetConfirm, db: Session = Depends(get_db)):
+    """Set a new password from an emailed link, signing out every session."""
+    if password_reset.redeem(db, body.token, body.password) is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This reset link is invalid or has expired. Ask for a new one.",
+        )
+    return {"detail": "Your password has been changed. Sign in with the new one."}
+
+
+@router.post("/change-password", response_model=Token)
+def change_password(
+    body: PasswordChange,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Change your own password, which signs out everywhere else.
+
+    Bumping ``token_version`` ends every session this account has, including
+    this one, so a fresh pair of tokens is issued to the browser that made the
+    change. Anything signed in elsewhere with the old password is closed, which
+    is the point of changing it.
+    """
+    if not verify_password(body.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="That is not your current password.",
+        )
+    if body.new_password == body.current_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The new password is the same as the current one.",
+        )
+
+    current_user.password_hash = get_password_hash(body.new_password)
+    current_user.token_version = (current_user.token_version or 0) + 1
+    password_reset.spend_all(db, current_user)
+    db.commit()
+
+    claims = session_claims(current_user)
+    access_token = create_access_token(data=claims)
+    _open_session(response, access_token, create_refresh_token(data=claims))
+    return {"access_token": access_token, "token_type": "bearer"}
+
+
 @router.get("/verify")
 def verify_session(request: Request, db: Session = Depends(get_db)):
     """auth_request target for the nginx reverse proxy. Returns 200 when the
@@ -375,3 +469,80 @@ def check_api_key(
         response["workspace_access"] = "granted"
 
     return response
+
+
+def _preview(db: Session, user: User) -> dict:
+    state = account_deletion.standing(db, user)
+    return {
+        "grace_days": account_deletion.GRACE_DAYS,
+        "blockers": [
+            DeletionWorkspace(id=ws.id, name=ws.name, slug=ws.slug, reason=reason)
+            for ws, reason in state["blockers"]
+        ],
+        "leaving_with": [
+            DeletionWorkspace(id=ws.id, name=ws.name, slug=ws.slug)
+            for ws in state["leaving_with"]
+        ],
+        "renewing_plan": _renewing_plan(db, user),
+    }
+
+
+def _renewing_plan(db: Session, user: User) -> str | None:
+    live = payments.current(db, user)
+    if live is None or live.ends_at is not None:
+        return None
+    plan = db.get(Plan, live.plan_id) if live.plan_id else None
+    return plan.name if plan else "paid"
+
+
+@router.get("/me/deletion", response_model=DeletionPreview)
+def preview_account_deletion(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """What deleting this account would take with it, and what is in the way."""
+    return _preview(db, current_user)
+
+
+@router.post("/me/deletion", response_model=DeletionScheduled, status_code=status.HTTP_202_ACCEPTED)
+def request_account_deletion(
+    body: AccountDeletionRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Close the account now and delete it after the waiting period.
+
+    Every session ends and every key stops working straight away. Signing in
+    before the deadline cancels the whole thing.
+    """
+    if not verify_password(body.password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="That is not your password.",
+        )
+    preview = _preview(db, current_user)
+    if preview["blockers"]:
+        names = ", ".join(ws.name for ws in preview["blockers"])
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Put someone else in charge of {names} first.",
+        )
+
+    try:
+        delete_after = account_deletion.request(db, current_user)
+    except (payments.PaymentsDown, payments.PaymentsOff) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Your paid plan could not be stopped, so the account was not deleted. Try again shortly.",
+        ) from exc
+    if delete_after is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The account changed. Sign in again before requesting deletion.",
+        )
+    for ws in preview["leaving_with"]:
+        evict_workspace(ws.slug, "this account is being deleted")
+
+    _clear_session_cookies(response)
+    return {"delete_after": delete_after}
