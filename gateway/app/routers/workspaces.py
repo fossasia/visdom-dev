@@ -47,6 +47,7 @@ from app.usage import (
     invites_waiting_in,
     members_used,
     refuse_if_at_limit,
+    refuse_if_daily_invite_limit_reached,
     refuse_if_full,
     refuse_if_no_seat,
     workspaces_used,
@@ -299,6 +300,21 @@ def invite_member(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="User is already a member of, or already has a pending invite to, this workspace.",
             )
+    else:
+        existing_invite = (
+            db.query(WorkspaceInvite)
+            .filter(WorkspaceInvite.workspace_id == workspace_id, WorkspaceInvite.email == email_lower)
+            .first()
+        )
+        if existing_invite:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This email has already been invited to this workspace.",
+            )
+
+    refuse_if_daily_invite_limit_reached(db, _owner_of(db, workspace) or current_user, workspace_id)
+
+    if invitee:
         membership = Membership(
             user_id=invitee.id, workspace_id=workspace_id, role=invite.role, status="pending_acceptance",
             invited_at=utcnow()
@@ -313,17 +329,6 @@ def invite_member(
             to_email=email_lower, workspace_name=workspace.name, invite_url=settings.FRONTEND_URL
         )
         return _to_member_response(membership)
-
-    existing_invite = (
-        db.query(WorkspaceInvite)
-        .filter(WorkspaceInvite.workspace_id == workspace_id, WorkspaceInvite.email == email_lower)
-        .first()
-    )
-    if existing_invite:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This email has already been invited to this workspace.",
-        )
 
     ws_invite = WorkspaceInvite(
         workspace_id=workspace_id, email=email_lower, role=invite.role, invited_by=current_user.id
