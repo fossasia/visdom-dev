@@ -41,6 +41,15 @@ def _refresh_token(user_id, *, token_version=0, expires_delta=None):
     )
 
 
+def _cookie_header(response, name):
+    prefix = f"{name}="
+    return next(
+        cookie
+        for cookie in response.headers.get_list("set-cookie")
+        if cookie.startswith(prefix)
+    )
+
+
 def test_issued_tokens_have_distinct_types_and_expected_claims(client, make_user):
     user = make_user(email="token-claims@example.com")
 
@@ -57,7 +66,9 @@ def test_issued_tokens_have_distinct_types_and_expected_claims(client, make_user
     assert refresh["type"] == "refresh"
     assert access["sub"] == refresh["sub"] == user["id"]
     assert access["tv"] == refresh["tv"] == 0
-    assert access["exp"] > access["iat"] if "iat" in access else access["exp"] > 0
+    now = datetime.datetime.now(datetime.timezone.utc).timestamp()
+    expected_expiry = settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+    assert abs(access["exp"] - now - expected_expiry) <= 2
 
 
 def test_access_endpoint_rejects_missing_malformed_expired_and_refresh_tokens(
@@ -88,7 +99,7 @@ def test_access_endpoint_rejects_wrong_signature_and_unknown_user(client, make_u
             "exp": datetime.datetime.now(datetime.timezone.utc)
             + datetime.timedelta(minutes=5),
         },
-        "a-different-secret",
+        f"{settings.JWT_SECRET}-wrong",
         algorithm=settings.JWT_ALGORITHM,
     )
     unknown_user = _access_token(uuid.uuid4())
@@ -132,19 +143,34 @@ def test_refresh_requires_a_refresh_token_and_rejects_access_token(client, make_
 
 def test_refresh_rejects_expired_malformed_and_unknown_user_tokens(client, make_user):
     user = make_user(email="refresh-boundaries@example.com")
+    wrong_signature = jwt.encode(
+        {
+            "sub": user["id"],
+            "tv": 0,
+            "type": "refresh",
+            "exp": datetime.datetime.now(datetime.timezone.utc)
+            + datetime.timedelta(minutes=5),
+        },
+        f"{settings.JWT_SECRET}-wrong",
+        algorithm=settings.JWT_ALGORITHM,
+    )
     cases = [
         "not-a-jwt",
         _refresh_token(user["id"], expires_delta=datetime.timedelta(seconds=-1)),
         _refresh_token(uuid.uuid4()),
+        wrong_signature,
     ]
 
     for token in cases:
         _refresh_cookie(client, token)
-        assert client.post(f"{AUTH}/refresh").status_code == 401
+        response = client.post(f"{AUTH}/refresh")
+        assert response.status_code == 401
+        assert response.headers.get_list("set-cookie") == []
 
 
 def test_refresh_rotates_both_tokens_and_new_access_token_is_usable(client, make_user):
-    make_user(email="refresh-rotation@example.com")
+    user = make_user(email="refresh-rotation@example.com")
+    original_access = user["headers"]["Authorization"].split(" ", 1)[1]
     original_refresh = client.cookies.get("refresh_token")
     assert original_refresh
 
@@ -155,14 +181,17 @@ def test_refresh_rotates_both_tokens_and_new_access_token_is_usable(client, make
 
     assert new_access
     assert new_refresh
+    assert new_access != original_access
+    assert new_refresh != original_refresh
     assert client.get(f"{AUTH}/me", headers={"Authorization": f"Bearer {new_access}"}).status_code == 200
     assert "refresh_token=" in "\n".join(response.headers.get_list("set-cookie"))
 
-    # The old refresh token has the same generation and is intentionally still
-    # valid until logout/password change; rotation must at least issue a new
-    # browser cookie and access token on every successful refresh.
+    # A refresh token is single-use, so replaying the original pair is rejected.
+    assert client.get(f"{AUTH}/me", headers={"Authorization": f"Bearer {original_access}"}).status_code == 401
     _refresh_cookie(client, original_refresh)
-    assert client.post(f"{AUTH}/refresh").status_code == 200
+    replay = client.post(f"{AUTH}/refresh")
+    assert replay.status_code == 401
+    assert replay.json()["detail"] == "This session has been logged out."
 
 
 def test_login_normalizes_email_and_returns_no_session_on_bad_password(client):
@@ -216,13 +245,14 @@ def test_cookie_attributes_and_paths_separate_refresh_and_access_tokens(client, 
         f"{AUTH}/login",
         data={"username": "cookie-attributes@example.com", "password": "securepassword"},
     )
-    set_cookie = "\n".join(response.headers.get_list("set-cookie"))
-    assert "refresh_token=" in set_cookie
-    assert "session_token=" in set_cookie
-    assert "HttpOnly" in set_cookie
-    assert "SameSite=lax" in set_cookie
-    assert f"Path={AUTH}" in set_cookie
-    assert "Path=/;" in set_cookie
+    refresh_cookie = _cookie_header(response, "refresh_token")
+    session_cookie = _cookie_header(response, "session_token")
+    for cookie in (refresh_cookie, session_cookie):
+        assert "HttpOnly" in cookie
+        assert "SameSite=lax" in cookie
+        assert ("Secure" in cookie) is settings.COOKIE_SECURE
+    assert f"Path={AUTH};" in refresh_cookie
+    assert "Path=/;" in session_cookie
 
 
 def test_logout_revokes_tokens_even_when_replayed_after_cookie_clear(client, make_user):
