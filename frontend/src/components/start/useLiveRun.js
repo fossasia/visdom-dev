@@ -16,8 +16,8 @@ export default function useLiveRun(ref, enabled = true) {
         timer = setInterval(() => setCount(n => n >= LIVE_POINTS ? LIVE_START : n + 1), LIVE_TICK_MS);
       }
     };
-    const observer = window.IntersectionObserver && new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
+    const observer = window.IntersectionObserver && new IntersectionObserver(entries => {
+      visible = entries.at(-1).isIntersecting;
       update();
     });
     observer?.observe(ref.current);

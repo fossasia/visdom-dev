@@ -55,3 +55,22 @@ it.each([
     expect(window.history.state.usr.from).toBe('/share/join');
   }
 });
+
+it.each([
+  ['Privacy', 'Cookies', 'Sign in', '/login'],
+  ['Cookies', 'Privacy', 'Get started', '/register'],
+])('keeps the return destination through the %s footer', async (start, policy, action, path) => {
+  const user = userEvent.setup();
+  const state = { from: '/share/join' };
+  window.history.replaceState({ usr: state }, '', `/${start.toLowerCase()}?plan=pro`);
+  render(<App />);
+  const footer = within(screen.getByRole('contentinfo'));
+  await user.click(footer.getByRole('link', { name: policy }));
+  expect(window.location.pathname).toBe(`/${policy.toLowerCase()}`);
+  expect(window.location.search).toBe('?plan=pro');
+  expect(window.history.state.usr).toEqual(state);
+  await user.click(footer.getByRole('link', { name: action }));
+  expect(window.location.pathname).toBe(path);
+  expect(window.location.search).toBe('?plan=pro');
+  expect(window.history.state.usr).toEqual(state);
+});

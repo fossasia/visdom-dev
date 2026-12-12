@@ -79,7 +79,7 @@ const Start = () => {
               <li data-reveal className="st-field">
                 <h3>Send a plot.</h3>
                 <div className="st-card">
-                  <code>vis.line(X=[step], Y=[loss])</code><span>Append a loss value at each step.</span>
+                  <code>vis.line(X=[step], Y=[loss], win="loss", update="append")</code><span>Append a loss value at each step.</span>
                 </div>
               </li>
               <li data-reveal className="st-field">

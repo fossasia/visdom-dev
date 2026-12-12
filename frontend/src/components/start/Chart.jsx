@@ -31,7 +31,9 @@ export default function Chart({ lines, label, range, slots = lines[0].y.length, 
       'aria-valuemax': last + 1, 'aria-valuenow': index + 1,
       'aria-valuetext': `Point ${index + 1}, ${value}`,
       onPointerMove: inspect, onPointerDown: inspect,
-      onPointerLeave: event => { if (event.pointerType === 'mouse') setSelected(null); },
+      onPointerLeave: event => {
+        if (event.pointerType !== 'touch' && event.currentTarget !== document.activeElement) setSelected(null);
+      },
       onFocus: () => setSelected(n => n ?? last), onBlur: () => setSelected(null), onKeyDown: keyDown,
     } : {})}>
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">

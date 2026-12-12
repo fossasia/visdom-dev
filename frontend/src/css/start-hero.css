@@ -219,7 +219,14 @@
   .st-pitch h1 { font-size: clamp(34px, min(15.5cqi, 12.5dvh), 56px); }
 }
 
-.st-sheet-compact { grid-template-rows: minmax(min-content, 2fr) minmax(90px, 1fr); }
+.st-sheet-compact {
+  height: auto;
+  min-height: calc(100vh - 60px);
+  min-height: calc(100svh - 60px);
+  min-height: calc(100dvh - 60px);
+  grid-template-rows: minmax(min-content, 1fr) max(90px, calc((100vh - 60px) / 3));
+  grid-template-rows: minmax(min-content, 1fr) max(90px, calc((100dvh - 60px) / 3));
+}
 .st-sheet-shallow { grid-template-rows: minmax(0, 1fr); }
 
 .st-sheet-compact .st-pitch { padding-block: 4px; }

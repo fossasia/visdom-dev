@@ -1,10 +1,12 @@
 /* Copyright 2017-present, The Visdom Authors */
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import Start from '../Start';
 
+const heroStyles = readFileSync('src/css/start-hero.css', 'utf8');
 const renderStart = () => render(<MemoryRouter><Start /></MemoryRouter>);
 const board = () => screen.getByRole('region', { name: 'Experiment previews' });
 
@@ -39,6 +41,16 @@ it.each([[375, 320, 'compact', 2], [1280, 240, 'shallow', 2]])(
   }
 );
 
+it('allows the compact hero to grow past the available viewport height', () => {
+  vi.stubGlobal('innerWidth', 320);
+  vi.stubGlobal('innerHeight', 301);
+  renderStart();
+  render(<style>{heroStyles}</style>);
+  const style = getComputedStyle(board());
+  expect(style.height).toBe('auto');
+  expect(style.minHeight).toBe('calc(100dvh - 60px)');
+});
+
 it('reads a chart point with a pointer or keyboard', () => {
   renderStart();
   const chart = within(board()).getAllByRole('slider')[0];
@@ -50,6 +62,35 @@ it('reads a chart point with a pointer or keyboard', () => {
   expect(chart).toHaveAttribute('aria-valuetext', expect.stringMatching(/Point 2/));
 });
 
+it.each([
+  ['Validation accuracy', 'Home', 1, 'ArrowRight', 2],
+  ['Confusion matrix', 'End', 64, 'ArrowLeft', 63],
+])(
+  'keeps the focused %s selection when the mouse leaves', (name, key, value, arrow, next) => {
+    renderStart();
+    const slider = within(board()).getByRole('slider', { name });
+    act(() => slider.focus());
+    fireEvent.keyDown(slider, { key });
+    fireEvent.pointerLeave(slider, { pointerType: 'mouse' });
+    expect(slider).toHaveAttribute('aria-valuenow', String(value));
+    expect(slider.querySelector('.st-readout')).toBeVisible();
+    fireEvent.keyDown(slider, { key: arrow });
+    expect(slider).toHaveAttribute('aria-valuenow', String(next));
+    act(() => slider.blur());
+    expect(slider.querySelector('.st-readout')).toBeNull();
+  }
+);
+
+it('steps the sample slider across row boundaries', () => {
+  renderStart();
+  const slider = within(board()).getByRole('slider', { name: 'Sample batch' });
+  act(() => slider.focus());
+  for (const [key, value] of [['ArrowRight', 2], ['ArrowRight', 3], ['ArrowRight', 4], ['ArrowLeft', 3]]) {
+    fireEvent.keyDown(slider, { key });
+    expect(slider).toHaveAttribute('aria-valuenow', String(value));
+  }
+});
+
 it('ticks only while the board is visible and motion is enabled', () => {
   vi.useFakeTimers();
   let shown;
@@ -57,7 +98,7 @@ it('ticks only while the board is visible and motion is enabled', () => {
     constructor(callback) { this.callback = callback; }
     observe(element) {
       if (element.getAttribute('aria-label') === 'Experiment previews') {
-        shown = (isIntersecting) => this.callback([{ target: element, isIntersecting }]);
+        shown = (...states) => this.callback(states.map(isIntersecting => ({ target: element, isIntersecting })));
       }
     }
     disconnect() {}
@@ -72,11 +113,11 @@ it('ticks only while the board is visible and motion is enabled', () => {
   const first = step();
   tick();
   expect(step()).toBe(first);
-  act(() => shown(true));
+  act(() => shown(false, true));
   tick();
   expect(step()).not.toBe(first);
   const second = step();
-  act(() => shown(false));
+  act(() => shown(true, false));
   tick();
   expect(step()).toBe(second);
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
@@ -164,7 +205,7 @@ it('inspects the drawn digit on tap, keeps the touch selection and clears it on 
   fireEvent.pointerMove(tiles[0], { pointerType: 'mouse' });
   expect(grid).toHaveAttribute('aria-valuetext', expect.stringMatching(/^label 1/));
   fireEvent.pointerLeave(grid, { pointerType: 'mouse' });
-  expect(grid.querySelector('.st-readout')).toBeNull();
+  expect(grid.querySelector('.st-readout')).toBeVisible();
   fireEvent.pointerDown(tiles[3], { pointerType: 'touch' });
   expect(grid).toHaveAttribute('aria-valuetext', expect.stringMatching(/^label 0/));
   fireEvent.keyDown(grid, { key: 'ArrowRight' });
@@ -175,7 +216,7 @@ it('inspects the drawn digit on tap, keeps the touch selection and clears it on 
   expect(grid).toHaveAttribute('aria-valuenow', '6');
   expect(tiles[5]).toHaveClass('st-selected-tile');
   expect(grid).toHaveAttribute('aria-valuetext', 'label 6 · pred 7 · 0.69');
-  fireEvent.blur(grid);
+  act(() => grid.blur());
   fireEvent.mouseOver(path);
   expect(grid.querySelector('.st-readout')).toBeNull();
   fireEvent.pointerMove(path, { pointerType: 'mouse' });

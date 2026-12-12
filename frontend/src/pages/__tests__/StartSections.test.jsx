@@ -149,6 +149,7 @@ it('keeps the four steps compact and the full working script just below them', (
   const steps = screen.getByRole('region', { name: 'From sign-up to first plot' });
   const list = within(steps).getByRole('list');
   expect(within(list).getAllByRole('listitem')).toHaveLength(4);
+  expect(within(list).getByText(/vis\.line\(/, { selector: 'code' })).toHaveTextContent('win="loss", update="append"');
   expect(list).not.toContainElement(screen.getByLabelText('Connect your script to Visdom'));
   const example = within(steps).getByText('Show the complete Python example', { selector: 'summary' });
   fireEvent.click(example);

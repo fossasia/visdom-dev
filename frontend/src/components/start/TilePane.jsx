@@ -1,6 +1,6 @@
 /* Copyright 2017-present, The Visdom Authors */
 
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { digitCells, heatCells } from './tileData';
 
 const TilePane = memo(function TilePane({ type, title, seed }) {
@@ -8,7 +8,6 @@ const TilePane = memo(function TilePane({ type, title, seed }) {
   const columns = samples ? 3 : 8;
   const cells = useMemo(() => samples ? digitCells(seed) : heatCells(title, seed), [samples, title, seed]);
   const [selected, setSelected] = useState(null);
-  const touchSelection = useRef(false);
   const index = selected ?? 0;
   const last = cells.length - 1;
 
@@ -27,15 +26,13 @@ const TilePane = memo(function TilePane({ type, title, seed }) {
   };
 
   const keyDown = event => {
-    const col = index % columns;
     const next = {
-      ArrowLeft: col > 0 ? index - 1 : index, ArrowRight: col < columns - 1 ? index + 1 : index,
+      ArrowLeft: Math.max(0, index - 1), ArrowRight: Math.min(last, index + 1),
       ArrowUp: index >= columns ? index - columns : index, ArrowDown: index + columns <= last ? index + columns : index,
       Home: 0, End: last, Enter: index, ' ': index,
     }[event.key];
     if (next === undefined) return;
     event.preventDefault();
-    touchSelection.current = false;
     setSelected(next);
   };
 
@@ -44,17 +41,17 @@ const TilePane = memo(function TilePane({ type, title, seed }) {
       aria-valuemin={1} aria-valuemax={cells.length} aria-valuenow={index + 1} aria-valuetext={cells[index].readout}
       onPointerDown={event => {
         event.currentTarget.focus({ preventScroll: true });
-        touchSelection.current = event.pointerType === 'touch';
         inspect(event);
       }}
       onPointerMove={event => {
         if (event.pointerType === 'touch' || event.nativeEvent.sourceCapabilities?.firesTouchEvents) return;
-        touchSelection.current = false;
         inspect(event);
       }}
-      onPointerLeave={event => { if (event.pointerType !== 'touch' && !touchSelection.current) setSelected(null); }}
+      onPointerLeave={event => {
+        if (event.pointerType !== 'touch' && event.currentTarget !== document.activeElement) setSelected(null);
+      }}
       onFocus={() => setSelected(current => current ?? 0)}
-      onBlur={() => { touchSelection.current = false; setSelected(null); }} onKeyDown={keyDown}>
+      onBlur={() => setSelected(null)} onKeyDown={keyDown}>
       {cells.map((cell, i) => {
         const props = { 'data-tile': i, 'aria-hidden': true, className: selected === i ? 'st-selected-tile' : undefined };
         return samples ? (
