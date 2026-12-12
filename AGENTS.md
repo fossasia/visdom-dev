@@ -10,7 +10,7 @@ Start with the [setup guide](README.md) and [contribution rules](CONTRIBUTING.md
 | --- | --- |
 | Request paths, Compose services and proxy routes | [Architecture](.agents/context/architecture.md) |
 | FastAPI routers, SQLAlchemy models, Alembic and staff permissions | [Backend](.agents/context/backend.md) |
-| React routes, session state, API calls and notifications | [Frontend](.agents/context/frontend.md) |
+| React routes, session state, API calls and notifications | [Console page guide](.agents/skills/frontend-page/SKILL.md) |
 | Test locations and database setup | [Testing](.agents/context/testing.md) |
 | A change that crosses directories | [Change impact map](.agents/context/change-impact-map.md) |
 | A step-by-step guide for a task | [Skills](.agents/skills/README.md) |
