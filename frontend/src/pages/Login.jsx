@@ -1,11 +1,11 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { api, useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
 import PasswordInput from '../components/PasswordInput';
 import { useToast } from '../components/toast/useToast';
-import { parseApiError, resolvePostAuthTarget, redirectAfterAuth } from '../utils/helpers';
+import { isAdminTarget, parseApiError, resolvePostAuthTarget, redirectAfterAuth } from '../utils/helpers';
 import { formatMoment } from '../utils/billing';
 import { invalidate } from '../utils/requestCache';
 import usePageTitle from '../hooks/usePageTitle';
@@ -17,12 +17,20 @@ const Login = () => {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   
-  const { login } = useAuth();
+  const { login, user, loading } = useAuth();
+  const usedForm = useRef(false);
   const toast = useToast();
   const confirm = useConfirm();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = resolvePostAuthTarget(location);
+  const from = resolvePostAuthTarget(location, null);
+  const wantsStaffConsole = from !== null && isAdminTarget(from);
+
+  useEffect(() => {
+    if (!loading && user?.has_staff_access && !usedForm.current && wantsStaffConsole) {
+      redirectAfterAuth(from, navigate);
+    }
+  }, [from, wantsStaffConsole, loading, user, navigate]);
 
   const offerRenewal = async () => {
     let subscription;
@@ -51,7 +59,9 @@ const Login = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading || submitting) return;
     setError('');
+    usedForm.current = true;
     setSubmitting(true);
     
     try {
@@ -60,7 +70,8 @@ const Login = () => {
         toast.success('Welcome back. Your account is no longer set to be deleted.', { duration: 8000 });
         await offerRenewal();
       }
-      redirectAfterAuth(from, navigate);
+      const home = signedIn?.has_staff_access ? '/admin/' : '/';
+      redirectAfterAuth(from ?? home, navigate);
     } catch (err) {
       const detail = err.response?.data?.detail;
       let errorMsg = 'Login failed. Please check your credentials.';
@@ -90,8 +101,14 @@ const Login = () => {
               <span>visdom</span>
             </Link>
           </h2>
-          <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>Sign in to manage your workspaces</div>
+          <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{wantsStaffConsole ? 'Sign in to the staff console' : 'Sign in to manage your workspaces'}</div>
         </div>
+
+        {!loading && user && !user.has_staff_access && wantsStaffConsole && (
+          <div role="status" style={{ color: 'var(--text-muted)', fontSize: '13px', marginBottom: '16px', textAlign: 'center' }}>
+            You are signed in as {user.email}, which has no staff access. Sign in with a staff account to continue.
+          </div>
+        )}
 
         {error && (
           <div style={{
@@ -140,7 +157,7 @@ const Login = () => {
             />
           </div>
 
-          <button type="submit" disabled={submitting} className="visdom-btn" style={{
+          <button type="submit" disabled={loading || submitting} className="visdom-btn" style={{
             width: '100%',
             height: '32px',
             backgroundColor: '#3b5998',
@@ -148,7 +165,7 @@ const Login = () => {
             borderColor: '#2f477a',
             marginTop: '6px'
           }}>
-            {submitting ? 'Signing in...' : 'Sign In'}
+            {loading ? 'Checking session...' : submitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
 
