@@ -9,13 +9,17 @@ Workspace router handling workspace CRUD, team memberships/roles, and
 public shared-link tokens.
 """
 
+import base64
+import binascii
 import datetime
+import json
 import uuid
-from typing import List
+from typing import List, Union
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager
 from sqlalchemy.orm.exc import StaleDataError
 
 from app import invites, retention
@@ -26,6 +30,7 @@ from app.email import build_share_link_url, send_workspace_invite_email
 from app.models import Membership, SharedLink, User, Workspace, WorkspaceInvite, utcnow
 from app.schemas.workspace import (
     MemberInvite,
+    MemberPageResponse,
     MemberResponse,
     MemberRoleUpdate,
     MyWorkspaceResponse,
@@ -103,6 +108,35 @@ def _invite_to_member_response(invite: WorkspaceInvite) -> MemberResponse:
         role=invite.role,
         status="pending_acceptance",
     )
+
+
+def _encode_member_cursor(email: str, kind: str, item_id: uuid.UUID) -> str:
+    raw_cursor = json.dumps(
+        {"email": email, "kind": kind, "id": str(item_id)}, separators=(",", ":")
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(raw_cursor).decode("ascii").rstrip("=")
+
+
+def _decode_member_cursor(cursor: str) -> tuple[str, str, uuid.UUID]:
+    try:
+        padding = "=" * (-len(cursor) % 4)
+        decoded = base64.b64decode(
+            f"{cursor}{padding}", altchars=b"-_", validate=True
+        ).decode("utf-8")
+        payload = json.loads(decoded)
+        email = payload["email"]
+        kind = payload["kind"]
+        item_id = payload["id"]
+        if not isinstance(email, str) or not email or len(email) > 100:
+            raise ValueError("Invalid cursor email")
+        if kind not in {"m", "i"}:
+            raise ValueError("Unknown cursor kind")
+        return email, kind, uuid.UUID(item_id)
+    except (KeyError, TypeError, ValueError, UnicodeDecodeError, binascii.Error):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid member listing cursor.",
+        ) from None
 
 
 def _dispatch_invite_email(to_email: str, workspace_name: str, invite_url: str) -> None:
@@ -337,17 +371,95 @@ def invite_member(
     return _invite_to_member_response(ws_invite)
 
 
-@router.get("/{workspace_id}/members", response_model=List[MemberResponse])
+@router.get(
+    "/{workspace_id}/members",
+    response_model=Union[List[MemberResponse], MemberPageResponse],
+)
 def list_members(
     workspace_id: uuid.UUID,
+    response: Response,
+    limit: int | None = Query(default=None, ge=1, le=100, description="Page size (maximum 100)."),
+    cursor: str | None = Query(default=None, max_length=512, description="Cursor from the previous page."),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Lists all members and pending invites for the workspace."""
+    """Lists a bounded page, keeping the legacy list body unless pagination is requested."""
     _require_member(db, workspace_id, current_user.id)
-    memberships = db.query(Membership).filter(Membership.workspace_id == workspace_id).all()
-    invites = db.query(WorkspaceInvite).filter(WorkspaceInvite.workspace_id == workspace_id).all()
-    return [_to_member_response(m) for m in memberships] + [_invite_to_member_response(i) for i in invites]
+
+    pagination_requested = limit is not None or cursor is not None
+    page_size = limit or 100
+    member_email = func.lower(User.email)
+    invite_email = func.lower(WorkspaceInvite.email)
+    membership_query = (
+        db.query(Membership)
+        .join(Membership.user)
+        .options(contains_eager(Membership.user))
+        .filter(Membership.workspace_id == workspace_id)
+    )
+    invite_query = db.query(WorkspaceInvite).filter(WorkspaceInvite.workspace_id == workspace_id)
+    cursor_email: str | None = None
+    cursor_kind: str | None = None
+    cursor_id: uuid.UUID | None = None
+    if cursor is not None:
+        cursor_email, cursor_kind, cursor_id = _decode_member_cursor(cursor)
+
+        after_member = member_email > cursor_email
+        if cursor_kind == "m":
+            after_member = or_(
+                after_member,
+                and_(member_email == cursor_email, Membership.user_id > cursor_id),
+            )
+        membership_query = membership_query.filter(after_member)
+
+        after_invite = invite_email > cursor_email
+        if cursor_kind == "m":
+            after_invite = or_(after_invite, invite_email == cursor_email)
+        else:
+            after_invite = or_(
+                after_invite,
+                and_(invite_email == cursor_email, WorkspaceInvite.id > cursor_id),
+            )
+        invite_query = invite_query.filter(after_invite)
+
+    total = (
+        db.query(Membership)
+        .filter(Membership.workspace_id == workspace_id)
+        .count()
+        + db.query(WorkspaceInvite)
+        .filter(WorkspaceInvite.workspace_id == workspace_id)
+        .count()
+    )
+
+    fetched_memberships = membership_query.order_by(member_email, Membership.user_id).limit(page_size + 1).all()
+    fetched_invites = invite_query.order_by(invite_email, WorkspaceInvite.id).limit(page_size + 1).all()
+    rows = [
+        (membership.user.email.lower(), 0, str(membership.user_id), "m", membership)
+        for membership in fetched_memberships
+    ]
+    rows.extend(
+        (invite.email.lower(), 1, str(invite.id), "i", invite)
+        for invite in fetched_invites
+    )
+    rows.sort(key=lambda row: row[:3])
+    has_more = len(rows) > page_size
+    page = rows[:page_size]
+    next_cursor = None
+    if has_more:
+        email, _, _, kind, item = page[-1]
+        item_id = item.user_id if kind == "m" else item.id
+        next_cursor = _encode_member_cursor(email, kind, item_id)
+
+    items = [
+        _to_member_response(item) if kind == "m" else _invite_to_member_response(item)
+        for _, _, _, kind, item in page
+    ]
+    if not pagination_requested:
+        response.headers["X-Total-Count"] = str(total)
+        if next_cursor:
+            response.headers["X-Next-Cursor"] = next_cursor
+        return items
+
+    return MemberPageResponse(items=items, total=total, next_cursor=next_cursor)
 
 
 @router.put("/{workspace_id}/members/{user_id}", response_model=MemberResponse)

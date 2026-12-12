@@ -64,6 +64,12 @@ class MemberResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class MemberPageResponse(BaseModel):
+    items: List[MemberResponse]
+    total: int
+    next_cursor: Optional[str] = None
+
+
 class PendingInviteResponse(BaseModel):
     workspace: WorkspaceResponse
     role: str
