@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth, api } from '../context/AuthContext';
 import { Building2, CreditCard, Gauge, Key, LineChart, Link2, LogOut, User, Users } from 'lucide-react';
 import WorkspaceSwitcher from '../components/workspace/WorkspaceSwitcher';
@@ -32,14 +32,24 @@ const WORKSPACE_SCOPED_TABS = new Set(['workspaces', 'members', 'shared']);
 const TAB_IDS = new Set(TABS.map((tab) => tab.id));
 const ACTIVE_TAB_STORAGE_KEY = 'dashboard-active-tab';
 const DEFAULT_TAB = 'workspaces';
+const WORKSPACES_FETCH_TIMEOUT_MS = 10000;
+const WORKSPACES_LOAD_ERROR = 'Failed to load workspaces.';
 
 const Dashboard = () => {
   const { user, logout } = useAuth();
   const [workspaces, setWorkspaces] = useState([]);
   const [activeWorkspace, setActiveWorkspace] = useState(null);
   const [workspacesLoading, setWorkspacesLoading] = useState(true);
-  const [workspacesError, setWorkspacesError] = useState('');
+  const [workspacesError, setWorkspacesErrorState] = useState('');
   const [pendingInvites, setPendingInvites] = useState([]);
+  const workspaceRequestIdRef = useRef(0);
+  const workspacesLoadedRef = useRef(false);
+  const workspacesErrorRef = useRef('');
+
+  const setWorkspacesError = useCallback((message) => {
+    workspacesErrorRef.current = message;
+    setWorkspacesErrorState(message);
+  }, []);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [activeTab, setActiveTab] = useState(() => {
     const asked = new URLSearchParams(window.location.search).get('tab');
@@ -86,21 +96,35 @@ const Dashboard = () => {
     writeScoped(ACTIVE_TAB_STORAGE_KEY, user?.id, activeTab);
   }, [activeTab, user?.id]);
 
-  const fetchWorkspaces = useCallback(async (force = false) => {
+  const fetchWorkspaces = useCallback(async (force = false, { preserveError = false } = {}) => {
+    const reqId = ++workspaceRequestIdRef.current;
     setWorkspacesLoading(true);
-    setWorkspacesError('');
+    if (!preserveError) {
+      setWorkspacesError('');
+    }
     try {
-      const data = await cachedGet('/workspaces', () => api.get('/workspaces').then((res) => res.data), { force });
+      const data = await cachedGet(
+        '/workspaces',
+        () => api.get('/workspaces', { timeout: WORKSPACES_FETCH_TIMEOUT_MS }).then((res) => res.data),
+        { force }
+      );
+      if (reqId !== workspaceRequestIdRef.current) return;
+      workspacesLoadedRef.current = true;
       setWorkspaces(data);
+      setWorkspacesError('');
       setActiveWorkspace((prev) =>
         pickActiveWorkspace(prev, data, requestedWorkspaceSlug(window.location.search))
       );
     } catch (err) {
-      setWorkspacesError(parseApiError(err, 'Failed to load workspaces.'));
+      if (reqId !== workspaceRequestIdRef.current) return;
+      const message = err ? parseApiError(err, WORKSPACES_LOAD_ERROR) : '';
+      setWorkspacesError(message || WORKSPACES_LOAD_ERROR);
     } finally {
-      setWorkspacesLoading(false);
+      if (reqId === workspaceRequestIdRef.current) {
+        setWorkspacesLoading(false);
+      }
     }
-  }, []);
+  }, [setWorkspacesError]);
 
   const fetchPendingInvites = useCallback(async () => {
     const key = '/workspaces/invites/pending';
@@ -131,10 +155,12 @@ fetchWorkspaces();
 
   const handleWorkspaceCreated = (workspace) => {
     invalidate('/workspaces');
-    setWorkspacesError('');
-    setWorkspaces((prev) => [...prev, workspace]);
+    setWorkspaces((prev) => (prev.some((ws) => ws.id === workspace.id) ? prev : [...prev, workspace]));
     setActiveWorkspace(workspace);
     setActiveTab(DEFAULT_TAB);
+    if (!workspacesLoadedRef.current || workspacesErrorRef.current) {
+      fetchWorkspaces(true, { preserveError: true });
+    }
   };
 
   const handleWorkspaceUpdated = (workspace) => {

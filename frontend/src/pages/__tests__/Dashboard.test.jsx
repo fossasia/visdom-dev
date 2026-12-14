@@ -1,6 +1,6 @@
 /* Copyright 2017-present, The Visdom Authors */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Dashboard from '../Dashboard';
@@ -295,5 +295,152 @@ describe('Dashboard', () => {
 
     await user.click(screen.getByRole('button', { name: /Logout/i }));
     expect(mocks.logout).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses a finite timeout and falls back when error detail is an empty string', async () => {
+    mocks.apiGet.mockImplementation((url) => {
+      if (url === '/workspaces') {
+        return Promise.reject({ response: { data: { detail: '' } } });
+      }
+      if (url === '/workspaces/invites/pending') return Promise.resolve({ data: [] });
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    render(<Dashboard />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Failed to load workspaces.');
+    expect(screen.queryByText(/You don't have a workspace yet/i)).not.toBeInTheDocument();
+    expect(mocks.apiGet).toHaveBeenCalledWith('/workspaces', { timeout: 10000 });
+  });
+
+  it('ignores stale workspace errors and snapshots after a newer refresh succeeds', async () => {
+    const user = userEvent.setup();
+    let rejectFirst;
+    let resolveSecond;
+    let firstDone = false;
+
+    mocks.apiGet.mockImplementation((url) => {
+      if (url === '/workspaces') {
+        if (!firstDone) {
+          firstDone = true;
+          return new Promise((_, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        return new Promise((resolve) => {
+          resolveSecond = resolve;
+        });
+      }
+      if (url === '/workspaces/invites/pending') {
+        return Promise.resolve({ data: [{ workspace: WORKSPACE_A, role: 'member' }] });
+      }
+      if (url.endsWith('/retention')) return Promise.resolve({ data: null });
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    render(<Dashboard />);
+    expect(await screen.findByTestId('invites-banner')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Mock Accept ws-1' }));
+    await act(async () => {
+      resolveSecond({ data: [WORKSPACE_A, WORKSPACE_B] });
+    });
+
+    expect(await screen.findByTestId('settings-tab')).toHaveTextContent('Settings: Alpha');
+    expect(screen.getByRole('button', { name: 'Switch to Beta' })).toBeInTheDocument();
+
+    await act(async () => {
+      rejectFirst({ response: { data: { detail: 'Initial fetch timed out.' } } });
+    });
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Switch to Beta' })).toBeInTheDocument();
+  });
+
+  it('ignores stale workspace success responses when a newer refresh has already resolved', async () => {
+    const user = userEvent.setup();
+    let resolveFirst;
+    let resolveSecond;
+    let firstDone = false;
+
+    mocks.apiGet.mockImplementation((url) => {
+      if (url === '/workspaces') {
+        if (!firstDone) {
+          firstDone = true;
+          return new Promise((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return new Promise((resolve) => {
+          resolveSecond = resolve;
+        });
+      }
+      if (url === '/workspaces/invites/pending') {
+        return Promise.resolve({ data: [{ workspace: WORKSPACE_A, role: 'member' }] });
+      }
+      if (url.endsWith('/retention')) return Promise.resolve({ data: null });
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    render(<Dashboard />);
+    expect(await screen.findByTestId('invites-banner')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Mock Accept ws-1' }));
+    await act(async () => {
+      resolveSecond({ data: [WORKSPACE_A, WORKSPACE_B] });
+    });
+
+    expect(await screen.findByRole('button', { name: 'Switch to Beta' })).toBeInTheDocument();
+
+    await act(async () => {
+      resolveFirst({ data: [WORKSPACE_A] });
+    });
+
+    expect(screen.getByRole('button', { name: 'Switch to Beta' })).toBeInTheDocument();
+  });
+
+  it('refreshes workspaces on create when initial load failed and keeps alert until refresh succeeds', async () => {
+    const user = userEvent.setup();
+    let resolveRefresh;
+    let calls = 0;
+
+    mocks.apiGet.mockImplementation((url) => {
+      if (url === '/workspaces') {
+        calls += 1;
+        if (calls === 1) {
+          return Promise.reject({ response: { data: { detail: 'Initial outage' } } });
+        }
+        return new Promise((resolve) => {
+          resolveRefresh = resolve;
+        });
+      }
+      if (url === '/workspaces/invites/pending') return Promise.resolve({ data: [] });
+      if (url.endsWith('/retention')) return Promise.resolve({ data: null });
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    render(<Dashboard />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Initial outage');
+
+    await user.click(screen.getByRole('button', { name: 'Mock Create Workspace' }));
+
+    expect(screen.getByTestId('settings-tab')).toHaveTextContent('Settings: New Lab');
+    expect(screen.getByRole('alert')).toHaveTextContent('Initial outage');
+
+    await act(async () => {
+      resolveRefresh({
+        data: [
+          WORKSPACE_A,
+          { id: 'ws-new', name: 'New Lab', slug: 'new-lab', role: 'admin', is_active: true },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Switch to Alpha' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Switch to New Lab' })).toBeInTheDocument();
   });
 });
