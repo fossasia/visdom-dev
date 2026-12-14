@@ -202,4 +202,34 @@ describe('CheckoutModal', () => {
     expect(checkout.destroy).toHaveBeenCalledTimes(1);
     expect(checkout.mount).not.toHaveBeenCalled();
   });
+
+  it('skips embedded checkout creation if unmounted while loadStripe is pending', async () => {
+    const { stripe } = createStripeStub();
+    let resolveStripe;
+    mocks.apiPost.mockResolvedValueOnce({
+      data: {
+        publishable_key: 'pk_test_123',
+        client_secret: 'cs_test_secret',
+        session_id: 'cs_session_3',
+      },
+    });
+    mocks.loadStripe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStripe = resolve;
+        })
+    );
+
+    const view = render(<CheckoutModal plan={PRO_PLAN} onClose={vi.fn()} onComplete={vi.fn()} />);
+    await waitFor(() => {
+      expect(mocks.loadStripe).toHaveBeenCalledWith('pk_test_123');
+    });
+
+    view.unmount();
+    await act(async () => {
+      resolveStripe(stripe);
+    });
+
+    expect(stripe.createEmbeddedCheckoutPage).not.toHaveBeenCalled();
+  });
 });
