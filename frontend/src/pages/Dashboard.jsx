@@ -45,6 +45,7 @@ const Dashboard = () => {
   const workspaceRequestIdRef = useRef(0);
   const workspacesLoadedRef = useRef(false);
   const workspacesErrorRef = useRef('');
+  const workspacesInFlightRef = useRef(false);
 
   const setWorkspacesError = useCallback((message) => {
     workspacesErrorRef.current = message;
@@ -98,6 +99,7 @@ const Dashboard = () => {
 
   const fetchWorkspaces = useCallback(async (force = false, { preserveError = false } = {}) => {
     const reqId = ++workspaceRequestIdRef.current;
+    workspacesInFlightRef.current = true;
     setWorkspacesLoading(true);
     if (!preserveError) {
       setWorkspacesError('');
@@ -121,6 +123,7 @@ const Dashboard = () => {
       setWorkspacesError(message || WORKSPACES_LOAD_ERROR);
     } finally {
       if (reqId === workspaceRequestIdRef.current) {
+        workspacesInFlightRef.current = false;
         setWorkspacesLoading(false);
       }
     }
@@ -153,29 +156,37 @@ fetchWorkspaces();
     invalidate('/workspaces/invites/pending');
   };
 
-  const handleWorkspaceCreated = (workspace) => {
+  const reconcileWorkspaceMutation = () => {
+    const wasInFlight = workspacesInFlightRef.current;
     invalidate('/workspaces');
-    setWorkspaces((prev) => (prev.some((ws) => ws.id === workspace.id) ? prev : [...prev, workspace]));
-    setActiveWorkspace(workspace);
-    setActiveTab(DEFAULT_TAB);
-    if (!workspacesLoadedRef.current || workspacesErrorRef.current) {
+    workspaceRequestIdRef.current += 1;
+    workspacesInFlightRef.current = false;
+    setWorkspacesLoading(false);
+    if (wasInFlight || !workspacesLoadedRef.current || workspacesErrorRef.current) {
       fetchWorkspaces(true, { preserveError: true });
     }
   };
 
+  const handleWorkspaceCreated = (workspace) => {
+    setWorkspaces((prev) => (prev.some((ws) => ws.id === workspace.id) ? prev : [...prev, workspace]));
+    setActiveWorkspace(workspace);
+    setActiveTab(DEFAULT_TAB);
+    reconcileWorkspaceMutation();
+  };
+
   const handleWorkspaceUpdated = (workspace) => {
-    invalidate('/workspaces');
     setWorkspaces((prev) =>
       prev.map((ws) => (ws.id === workspace.id ? workspace : ws))
     );
     setActiveWorkspace((prev) => (prev?.id === workspace.id ? workspace : prev));
+    reconcileWorkspaceMutation();
   };
 
   const handleWorkspaceRemoved = (workspaceId) => {
-    invalidate('/workspaces');
     setWorkspaces((prev) => prev.filter((ws) => ws.id !== workspaceId));
     setActiveWorkspace((prev) => (prev?.id === workspaceId ? null : prev));
     setActiveTab(DEFAULT_TAB);
+    reconcileWorkspaceMutation();
   };
 
   const needsWorkspace = WORKSPACE_SCOPED_TABS.has(activeTab) && !activeWorkspace;

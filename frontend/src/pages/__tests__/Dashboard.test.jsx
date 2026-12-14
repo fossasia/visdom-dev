@@ -443,4 +443,55 @@ describe('Dashboard', () => {
     expect(screen.getByRole('button', { name: 'Switch to Alpha' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Switch to New Lab' })).toBeInTheDocument();
   });
+
+  it('invalidates in-flight workspace snapshots when a workspace is deleted before refresh resolves', async () => {
+    const user = userEvent.setup();
+    let resolvePreDeleteRefresh;
+    let resolvePostDeleteRefresh;
+    let calls = 0;
+
+    mocks.apiGet.mockImplementation((url) => {
+      if (url === '/workspaces') {
+        calls += 1;
+        if (calls === 1) {
+          return Promise.reject({ response: { data: { detail: 'Initial outage' } } });
+        }
+        if (calls === 2) {
+          return new Promise((resolve) => {
+            resolvePreDeleteRefresh = resolve;
+          });
+        }
+        return new Promise((resolve) => {
+          resolvePostDeleteRefresh = resolve;
+        });
+      }
+      if (url === '/workspaces/invites/pending') return Promise.resolve({ data: [] });
+      if (url.endsWith('/retention')) return Promise.resolve({ data: null });
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    render(<Dashboard />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Initial outage');
+
+    await user.click(screen.getByRole('button', { name: 'Mock Create Workspace' }));
+    expect(screen.getByTestId('settings-tab')).toHaveTextContent('Settings: New Lab');
+
+    await user.click(screen.getByRole('button', { name: 'Mock Delete Active' }));
+    expect(screen.queryByTestId('settings-tab')).not.toBeInTheDocument();
+
+    const newLab = { id: 'ws-new', name: 'New Lab', slug: 'new-lab', role: 'admin', is_active: true };
+    await act(async () => {
+      resolvePreDeleteRefresh({ data: [WORKSPACE_A, newLab] });
+    });
+
+    expect(screen.queryByRole('button', { name: 'Switch to New Lab' })).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolvePostDeleteRefresh({ data: [WORKSPACE_A] });
+    });
+
+    expect(await screen.findByTestId('settings-tab')).toHaveTextContent('Settings: Alpha');
+    expect(screen.queryByRole('button', { name: 'Switch to New Lab' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
 });
