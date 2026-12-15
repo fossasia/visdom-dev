@@ -13,6 +13,10 @@ description: Use when changing the gateway database schema, migrating stored dat
    ```sh
    alembic upgrade head
    python scripts/check_migration_drift.py
+   TEST_POSTGRES_URL="$DATABASE_URL" pytest tests/test_plan_move_races.py \
+     tests/test_staff_account_races.py \
+     tests/test_password_reset.py::test_password_policy_after_waiting_for_staff_access \
+     tests/test_staff_login_migration.py
    alembic downgrade base
    alembic upgrade head
    ```
