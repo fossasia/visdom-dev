@@ -87,7 +87,7 @@
 @supports (clip-path: url("#letters")) and (color: color-mix(in srgb, currentColor, transparent)) {
   .site-wordmark-plots { display: inline; }
 }
-.site-layout :focus-visible { outline: 3px solid var(--pub-blue); outline-offset: 2px; }
+.site-layout :focus-visible { outline: 3px solid var(--vis-focus-ring); outline-offset: 2px; }
 .site-footer :focus-visible { outline-color: var(--pub-ice); }
 .site-layout .auth-wrapper {
   min-height: calc(100svh - 60px);
