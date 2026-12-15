@@ -1,0 +1,17 @@
+{# Copyright 2017-present, The Visdom Authors #}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% extends "sqladmin_original/error.html" %}
+{% block body %}
+  {% if request.state.staff_login_url %}
+    <main class="container py-5">
+      <h1>{{ message }}</h1>
+      <a id="staff-sign-in" class="btn btn-primary" href="{{ request.state.staff_login_url }}">Sign in with a staff account</a>
+      <a class="btn" href="/">Return to the dashboard</a>
+    </main>
+    <script>
+      document.getElementById("staff-sign-in").hash = window.location.hash;
+    </script>
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}

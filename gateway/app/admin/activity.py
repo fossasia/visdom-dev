@@ -27,9 +27,13 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
+
+from sqlalchemy import and_, or_
 
 from app.config import settings
 from app.internal_signing import signed_headers
+from app.models import APIKey, APIKeyWorkspace, Membership, Workspace
 
 _SERVER_PATTERN = re.compile(r"server\s+([^\s;]+)")
 
@@ -198,6 +202,11 @@ async def refresh_activity() -> None:
     await asyncio.to_thread(cached_activity)
 
 
+def known_snapshot() -> dict:
+    """The last snapshot fetched, without asking the instances again."""
+    return _cache["value"]
+
+
 def known_activity() -> dict[str, dict]:
     """The last answer fetched, without asking the instances again."""
     return _cache["value"]["workspaces"]
@@ -332,6 +341,40 @@ def activity_by_workspace(timeout: float | None = None) -> dict[str, dict]:
     return activity_snapshot(timeout)["workspaces"]
 
 
+def evict_account_access(db, user_id) -> None:
+    """Make open clients in the account's workspaces authenticate again."""
+    slugs = (
+        db.query(Workspace.slug)
+        .join(Membership, Membership.workspace_id == Workspace.id)
+        .filter(Membership.user_id == user_id, Membership.status == "active")
+        .all()
+    )
+    for (slug,) in slugs:
+        evict_workspace(slug, "workspace access changed")
+
+
+def evict_key_access(db, key_ids) -> None:
+    """Forget cached access and close sockets only in workspaces covered by these keys."""
+    slugs = (
+        db.query(Workspace.slug)
+        .join(Membership, Membership.workspace_id == Workspace.id)
+        .join(APIKey, APIKey.user_id == Membership.user_id)
+        .outerjoin(
+            APIKeyWorkspace,
+            and_(APIKeyWorkspace.api_key_id == APIKey.id, APIKeyWorkspace.workspace_id == Workspace.id),
+        )
+        .filter(
+            APIKey.id.in_([uuid.UUID(str(key_id)) for key_id in key_ids]),
+            Membership.status == "active",
+            or_(APIKey.scope == "org", APIKeyWorkspace.api_key_id.isnot(None)),
+        )
+        .distinct()
+        .all()
+    )
+    for (slug,) in slugs:
+        evict_workspace(slug, "workspace access changed")
+
+
 def evict_workspace(slug: str, reason: str | None = None, timeout: float | None = None) -> int:
     """Ask every instance to close the sockets it holds for a workspace.
 
@@ -371,7 +414,7 @@ def _closed(answer: dict | None) -> int:
 
 
 class FilesKept(RuntimeError):
-    """Some instance did not confirm it let go of a workspace, so its files stay."""
+    """An instance did not confirm removing a workspace's files."""
 
 
 def drop_workspace(workspace_id, timeout: float | None = None) -> dict:
@@ -379,8 +422,8 @@ def drop_workspace(workspace_id, timeout: float | None = None) -> dict:
 
     Every instance has to answer. One that holds the workspace in memory and
     misses the call could write a file back after another has removed the
-    directory, so a silent instance stops the removal instead of letting it
-    half happen. The caller keeps the rows and tries again later.
+    directory. A missing reply leaves the result uncertain even if another
+    instance has already removed files. The caller keeps the rows for a retry.
 
     With no instances configured there is nothing to ask and nothing on disk.
     """
@@ -398,8 +441,7 @@ def drop_workspace(workspace_id, timeout: float | None = None) -> dict:
     silent = [address for address, answer in zip(addresses, answers, strict=True) if answer is None]
     if silent:
         raise FilesKept(
-            "The plot files could not be removed because "
-            f"{', '.join(silent)} did not answer. Nothing was deleted; try again."
+            f"{', '.join(silent)} did not confirm plot removal. Retry to finish."
         )
     for answer in answers:
         if answer.get("removed"):

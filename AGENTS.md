@@ -1,6 +1,6 @@
 # Visdom Dev contributor guide
 
-Visdom Dev hosts workspaces for [visdom](https://github.com/fossasia/visdom). The Python gateway handles accounts, workspace access, billing and usage. The React app serves workspace owners and members. Staff use a separate SQLAdmin console at `/admin`.
+Visdom Dev hosts workspaces for [visdom](https://github.com/fossasia/visdom). The Python gateway handles accounts, workspace access, billing and usage. The React app serves workspace owners and members. Staff use the same dashboard sign-in to reach the SQLAdmin console at `/admin/`.
 
 Start with the [setup guide](README.md) and [contribution rules](CONTRIBUTING.md). This file is the single source of project rules for coding agents.
 
@@ -23,7 +23,7 @@ Start with the [setup guide](README.md) and [contribution rules](CONTRIBUTING.md
 | --- | --- | --- | --- |
 | `gateway/` | Lint | `pip install -r requirements.txt -c constraints.txt` | `ruff check .` |
 | `gateway/` | Tests | same Python install | `pytest tests/ -v` |
-| `gateway/` | Migrations | same Python install | `alembic upgrade head` → `python scripts/check_migration_drift.py` → `alembic downgrade base` → `alembic upgrade head` |
+| `gateway/` | Migrations | same Python install | `alembic upgrade head` → `python scripts/check_migration_drift.py` → [PostgreSQL tests](.agents/skills/add-migration/SKILL.md) → `alembic downgrade base` → `alembic upgrade head` |
 | `frontend/` | Lint | `npm ci` | `npm run lint` |
 | `frontend/` | Tests | `npm ci` | `npm test` |
 | `frontend/` | Build | `npm ci` | `npm run build` |
