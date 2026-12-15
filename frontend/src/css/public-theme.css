@@ -1,26 +1,26 @@
 /* Copyright 2017-present, The Visdom Authors */
 
 :where(.site-layout, .st-page) {
-  --pub-blue: #3b5998;
-  --pub-blue-deep: #24386b;
-  --pub-green: #1e7e34;
-  --pub-cyan: #337ab7;
-  --pub-teal: #2f6fed;
-  --pub-raspberry: #e0912f;
-  --pub-red: #b52b27;
-  --pub-ink: #333;
-  --pub-muted: #6b6b6b;
-  --pub-night: #0f1117;
-  --pub-dark-teal: #1a1f2e;
-  --pub-paper: #f5f5f5;
-  --pub-white: #fff;
-  --pub-mint: #e8f3e8;
-  --pub-ice: #e6ecfa;
-  --pub-red-tint: #fbe9e9;
-  --pub-rule: #dedede;
-  --pub-control-border: #6b6b6b;
-  --pub-light-ink: #e2e8f0;
-  --pub-light-muted: #ccc;
-  --pub-font: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --pub-blue: var(--vis-brand);
+  --pub-blue-deep: var(--vis-brand-hover);
+  --pub-green: var(--vis-success-text);
+  --pub-cyan: var(--vis-toast-info);
+  --pub-teal: var(--vis-accent);
+  --pub-raspberry: var(--vis-warning);
+  --pub-red: var(--vis-danger-text);
+  --pub-ink: var(--vis-text);
+  --pub-muted: var(--vis-text-muted);
+  --pub-night: var(--vis-bg-dark);
+  --pub-dark-teal: var(--vis-bg-dark-raised);
+  --pub-paper: var(--vis-bg-canvas);
+  --pub-white: var(--vis-bg-surface);
+  --pub-mint: var(--vis-success-subtle);
+  --pub-ice: var(--vis-accent-subtle);
+  --pub-red-tint: var(--vis-danger-subtle);
+  --pub-rule: var(--vis-border);
+  --pub-control-border: var(--vis-text-muted);
+  --pub-light-ink: var(--vis-text-on-dark-muted);
+  --pub-light-muted: var(--vis-border-strong);
+  --pub-font: var(--vis-font-ui);
   --pub-mono: ui-monospace, monospace;
 }

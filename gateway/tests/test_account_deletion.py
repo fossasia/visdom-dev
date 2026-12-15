@@ -2,6 +2,8 @@
 import datetime
 import uuid
 
+from sqlalchemy.orm import Session
+
 from app import account_deletion
 from app.models import AdminAction, APIKey, Membership, User, Workspace, utcnow
 
@@ -244,3 +246,87 @@ def test_due_accounts_are_removed_without_the_lock_on_a_database_that_has_none(
     monkeypatch.setattr(db_session, "close", lambda: None)
 
     assert account_deletion.erase_once() == 1
+
+
+def test_time_in_staff_trash_pauses_a_pending_deletion(
+    client, make_user, make_workspace, db_session, monkeypatch
+):
+    user = make_user()
+    workspace = make_workspace(user)
+    user_id = uuid.UUID(user["id"])
+    requested = utcnow()
+    day = datetime.timedelta(days=1)
+    monkeypatch.setattr(account_deletion, "utcnow", lambda: requested)
+    monkeypatch.setattr(account_deletion.activity, "evict_workspace", lambda *args: None)
+    assert _request(client, user).status_code == 202
+
+    monkeypatch.setattr(account_deletion, "utcnow", lambda: requested + 10 * day)
+    assert account_deletion.trash(db_session, user_id, "staff") == user["email"]
+    later = requested + (account_deletion.GRACE_DAYS + 20) * day
+    monkeypatch.setattr(account_deletion, "utcnow", lambda: later)
+    assert user_id not in account_deletion.due_ids(db_session)
+    assert account_deletion.erase(db_session, user_id) is None
+    assert db_session.get(Workspace, uuid.UUID(workspace["id"])) is not None
+
+    assert account_deletion.restore(db_session, user_id) == user["email"]
+    deadline = account_deletion.delete_after(_record(db_session, user))
+    assert deadline == later + (account_deletion.GRACE_DAYS - 10) * day
+    assert account_deletion.erase_due(db_session) == 0
+    assert _login(client, user).json()["deletion_cancelled"] is True
+
+
+def test_trashing_an_already_due_account_prevents_a_selected_erase(
+    client, make_user, make_workspace, db_session, monkeypatch
+):
+    user = make_user()
+    workspace = make_workspace(user)
+    assert _request(client, user).status_code == 202
+    _age(db_session, user, account_deletion.GRACE_DAYS + 1)
+    [selected] = account_deletion.due_ids(db_session)
+    monkeypatch.setattr(account_deletion.activity, "evict_workspace", lambda *args: None)
+
+    assert account_deletion.trash(db_session, selected, "staff") == user["email"]
+    assert account_deletion.erase(db_session, selected) is None
+    assert account_deletion.erase_due(db_session) == 0
+    assert db_session.get(Workspace, uuid.UUID(workspace["id"])) is not None
+
+    # Files may already be gone if the account was due before it went to the trash.
+    assert account_deletion.restore(db_session, selected) == user["email"]
+    assert _login(client, user).status_code == 403
+    assert selected in account_deletion.due_ids(db_session)
+
+
+def test_restoring_does_not_lift_an_existing_suspension(client, make_user, db_session):
+    user = make_user()
+    record = _record(db_session, user)
+    user_id = record.id
+    record.is_active = False
+    db_session.commit()
+    assert account_deletion.trash(db_session, user_id, "staff") == user["email"]
+
+    assert account_deletion.restore(db_session, user_id) == user["email"]
+    assert _record(db_session, user).is_active is False
+    assert _login(client, user).status_code == 400
+
+
+def test_restoring_an_older_trash_entry_keeps_the_account_suspended(make_user, db_session):
+    user = make_user()
+    record = _record(db_session, user)
+    user_id = record.id
+    record.is_active = False
+    record.trashed_at = utcnow()
+    db_session.commit()
+
+    assert account_deletion.restore(db_session, user_id) == user["email"]
+    assert _record(db_session, user).is_active is False
+
+
+def test_a_request_from_before_trash_and_restore_cannot_start_deletion(make_user, db_session):
+    user = make_user()
+    record = _record(db_session, user)
+    with Session(db_session.get_bind()) as staff:
+        account_deletion.trash(staff, record.id, "staff")
+        account_deletion.restore(staff, record.id)
+
+    assert account_deletion.request(db_session, record) is None
+    assert _record(db_session, user).deletion_requested_at is None

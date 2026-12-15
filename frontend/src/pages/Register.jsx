@@ -130,7 +130,7 @@ fetchSuggestion();
         <div style={{ textAlign: 'center', marginBottom: '24px' }}>
           <div className="visdom-logo" style={{ fontSize: '24px', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
             <Link to="/" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'inherit', textDecoration: 'none' }}>
-              <img src="/logo.svg" alt="Visdom Logo" style={{ height: '32px', width: '32px', borderRadius: '4px' }} />
+              <img src="/logo.svg" alt="Visdom Logo" style={{ height: '32px', width: '32px', borderRadius: 'var(--vis-radius-1)' }} />
               <span>visdom</span>
             </Link>
           </div>
@@ -139,11 +139,11 @@ fetchSuggestion();
 
         {error && (
           <div style={{
-            background: 'var(--pub-red-tint)',
-            border: '1px solid var(--danger-bg)',
-            borderRadius: '2px',
+            background: 'var(--vis-danger-subtle)',
+            border: '1px solid var(--vis-danger-border)',
+            borderRadius: 'var(--vis-radius-3)',
             padding: '10px',
-            color: 'var(--danger-bg)',
+            color: 'var(--vis-danger-text)',
             fontSize: '13px',
             marginBottom: '16px'
           }}>
@@ -153,11 +153,11 @@ fetchSuggestion();
 
         {success && (
           <div style={{
-            background: 'var(--pub-mint)',
-            border: '1px solid var(--success-bg)',
-            borderRadius: '2px',
+            background: 'var(--vis-success-subtle)',
+            border: '1px solid var(--vis-success-border)',
+            borderRadius: 'var(--vis-radius-3)',
             padding: '10px',
-            color: 'var(--success-bg)',
+            color: 'var(--vis-success-text)',
             fontSize: '13px',
             marginBottom: '16px'
           }}>
@@ -167,7 +167,7 @@ fetchSuggestion();
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div>
-            <label htmlFor="register-email" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+            <label htmlFor="register-email" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' }}>
               Email Address
             </label>
             <input
@@ -184,7 +184,7 @@ fetchSuggestion();
           </div>
 
           <div>
-            <label htmlFor="register-username" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+            <label htmlFor="register-username" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' }}>
               Username
             </label>
 
@@ -196,9 +196,9 @@ fetchSuggestion();
                 className="visdom-btn"
                 style={{
                   flex: 1,
-                  backgroundColor: usernameMode === 'auto' ? 'var(--pub-blue)' : undefined,
-                  color: usernameMode === 'auto' ? 'var(--pub-white)' : undefined,
-                  borderColor: usernameMode === 'auto' ? 'var(--pub-blue-deep)' : undefined,
+                  backgroundColor: usernameMode === 'auto' ? 'var(--vis-brand)' : undefined,
+                  color: usernameMode === 'auto' ? 'var(--vis-text-on-accent)' : undefined,
+                  borderColor: usernameMode === 'auto' ? 'var(--vis-brand-hover)' : undefined,
                 }}
               >
                 Auto-generate
@@ -210,9 +210,9 @@ fetchSuggestion();
                 className="visdom-btn"
                 style={{
                   flex: 1,
-                  backgroundColor: usernameMode === 'custom' ? 'var(--pub-blue)' : undefined,
-                  color: usernameMode === 'custom' ? 'var(--pub-white)' : undefined,
-                  borderColor: usernameMode === 'custom' ? 'var(--pub-blue-deep)' : undefined,
+                  backgroundColor: usernameMode === 'custom' ? 'var(--vis-brand)' : undefined,
+                  color: usernameMode === 'custom' ? 'var(--vis-text-on-accent)' : undefined,
+                  borderColor: usernameMode === 'custom' ? 'var(--vis-brand-hover)' : undefined,
                 }}
               >
                 Choose my own
@@ -229,8 +229,8 @@ fetchSuggestion();
                     display: 'flex',
                     alignItems: 'center',
                     fontFamily: 'inherit',
-                    color: 'var(--text-primary)',
-                    background: 'var(--pub-paper)',
+                    color: 'var(--vis-text)',
+                    background: 'var(--vis-bg-subtle)',
                   }}
                 >
                   {autoUsernameLoading ? 'Generating...' : autoUsername}
@@ -260,17 +260,17 @@ fetchSuggestion();
                 {customUsername && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '6px', fontSize: '13px' }}>
                     {!USERNAME_PATTERN.test(customUsername) ? (
-                      <span style={{ color: 'var(--danger-bg)' }}>
+                      <span style={{ color: 'var(--vis-danger-text)' }}>
                         3-30 characters: letters, numbers, underscores, hyphens.
                       </span>
                     ) : checkingUsername ? (
-                      <span style={{ color: 'var(--text-muted)' }}>Checking availability...</span>
+                      <span style={{ color: 'var(--vis-text-muted)' }}>Checking availability...</span>
                     ) : usernameAvailable ? (
-                      <span style={{ color: 'var(--success-bg)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <span style={{ color: 'var(--vis-success-text)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <Check size={12} /> Available
                       </span>
                     ) : (
-                      <span style={{ color: 'var(--danger-bg)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <span style={{ color: 'var(--vis-danger-text)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <X size={12} /> Already taken
                       </span>
                     )}
@@ -281,7 +281,7 @@ fetchSuggestion();
           </div>
 
           <div>
-            <label htmlFor="register-password" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+            <label htmlFor="register-password" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' }}>
               Password
             </label>
             <PasswordInput
@@ -295,7 +295,7 @@ fetchSuggestion();
           </div>
 
           <div>
-            <label htmlFor="register-confirm" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+            <label htmlFor="register-confirm" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' }}>
               Confirm Password
             </label>
             <PasswordInput
@@ -311,26 +311,26 @@ fetchSuggestion();
           <button type="submit" disabled={submitting || !usernameReady} className="visdom-btn" style={{
             width: '100%',
             height: '32px',
-            backgroundColor: 'var(--pub-blue)',
-            color: 'var(--pub-white)',
-            borderColor: 'var(--pub-blue-deep)',
+            backgroundColor: 'var(--vis-brand)',
+            color: 'var(--vis-text-on-accent)',
+            borderColor: 'var(--vis-brand-hover)',
             marginTop: '6px'
           }}>
             {submitting ? 'Creating account...' : 'Create Account'}
           </button>
         </form>
 
-        <div style={{ textAlign: 'center', marginTop: '20px', fontSize: '13px', color: 'var(--text-muted)' }}>
+        <div style={{ textAlign: 'center', marginTop: '20px', fontSize: '13px', color: 'var(--vis-text-muted)' }}>
           Already have an account?{' '}
-          <Link to={`/login${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--pub-blue)', textDecoration: 'none', fontWeight: '600' }}>
+          <Link to={`/login${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-brand)', textDecoration: 'none', fontWeight: '600' }}>
             Sign in
           </Link>
         </div>
 
-        <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '13px', color: 'var(--text-muted)' }}>
-          <Link to={`/privacy${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--text-muted)' }}>Privacy</Link>
+        <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '13px', color: 'var(--vis-text-muted)' }}>
+          <Link to={`/privacy${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-text-muted)' }}>Privacy</Link>
           {' · '}
-          <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--text-muted)' }}>Cookies</Link>
+          <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-text-muted)' }}>Cookies</Link>
         </div>
       </div>
     </div>
