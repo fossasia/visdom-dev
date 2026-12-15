@@ -27,6 +27,10 @@
 
 {% block head_tail %}
 <style>
+/* Begin shared tokens. */
+/* Copyright 2017-present, The Visdom Authors */
+
+/* Shared Visdom styles. Change values in frontend/src/css/tokens.css. */
 :root {
   /* Brand, actions and selection */
   --vis-brand: #3b5998;
@@ -57,6 +61,7 @@
   --vis-success: #3f9d3f;
   --vis-success-text: #1e7e34;
   --vis-warning: #e0912f;
+  --vis-warning-text: #8a5a00;
   --vis-danger: #e5484d;
   --vis-danger-text: #b52b27;
   --vis-danger-hover: #c9302c;
@@ -98,6 +103,7 @@
   --vis-shadow-2: 0 4px 16px rgba(0, 0, 0, 0.16);
   --vis-shadow-toast: 0 2px 8px rgba(0, 0, 0, 0.25);
 }
+/* End shared tokens. */
 
   /* SQLAdmin's Tabler controls and the standalone login share these values. */
   :root {
@@ -122,8 +128,8 @@
     --tblr-light: var(--vis-bg-subtle);
     --tblr-light-fg: var(--vis-text);
     --tblr-light-darken: var(--vis-bg-hover);
-    --tblr-primary: var(--vis-accent);
-    --tblr-primary-darken: var(--vis-accent-hover);
+    --tblr-primary: var(--vis-brand);
+    --tblr-primary-darken: var(--vis-brand-hover);
     --tblr-primary-fg: var(--vis-text-on-accent);
     --tblr-secondary: var(--vis-text-muted);
     --tblr-secondary-darken: var(--vis-slate);
@@ -133,8 +139,8 @@
     --tblr-danger: var(--vis-danger);
     --tblr-danger-darken: var(--vis-danger-hover);
     --tblr-danger-fg: var(--vis-text-on-accent);
-    --tblr-link-color: var(--vis-accent);
-    --tblr-link-hover-color: var(--vis-accent-hover);
+    --tblr-link-color: var(--vis-brand);
+    --tblr-link-hover-color: var(--vis-brand-hover);
     --tblr-active-bg: var(--vis-accent-subtle);
     --tblr-border-color: var(--vis-border);
     --tblr-border-color-translucent: var(--vis-border);
@@ -305,7 +311,7 @@
 
   .select2-container--default .select2-results__option--highlighted.select2-results__option--selectable {
     color: var(--vis-text-on-accent);
-    background-color: var(--vis-accent);
+    background-color: var(--vis-brand);
   }
 </style>
 {% block console_styles %}
@@ -335,6 +341,7 @@
     position: sticky;
     top: 0;
     z-index: 1030;
+    box-shadow: inset 0 -1px var(--vis-on-dark-border);
   }
 
   .ap-chrome.is-danger {
@@ -433,7 +440,7 @@
 
   .ap-who {
     font-size: 13px;
-    color: var(--vis-text-on-dark-muted);
+    color: var(--vis-text-on-accent);
     display: flex;
     align-items: center;
     gap: 7px;
@@ -473,11 +480,12 @@
   }
 
   .ap-chip.is-primary {
-    background: var(--vis-accent);
+    background: var(--vis-bg-surface);
+    color: var(--vis-brand-hover);
   }
 
   .ap-chip.is-primary:hover {
-    background: var(--vis-accent-hover);
+    background: var(--vis-accent-subtle);
   }
 
   .ap-chip.is-danger {
@@ -501,6 +509,7 @@
     flex: none;
     align-self: stretch;
     background: var(--vis-brand);
+    box-shadow: inset -1px 0 var(--vis-on-dark-border);
     padding: 18px 12px 40px;
     position: sticky;
     top: var(--ap-chrome-height);
@@ -526,37 +535,42 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    min-height: 36px;
+    min-height: 38px;
     padding: 0 12px;
     margin-bottom: 2px;
     border-radius: var(--vis-radius-2);
     font-size: 14px;
     font-weight: 500;
-    color: var(--vis-text-on-dark-muted);
+    color: var(--vis-text-on-accent);
     text-decoration: none;
     transition: background .2s var(--ap-ease), color .2s var(--ap-ease);
   }
 
   .ap-nav-row:hover {
-    background: var(--vis-on-dark-hover);
+    background: var(--vis-on-dark-active);
     color: var(--vis-text-on-accent);
     text-decoration: none;
   }
 
   .ap-nav-row.is-active {
-    background: var(--vis-accent);
-    color: var(--vis-text-on-accent);
+    background: var(--vis-bg-surface);
+    font-weight: 650;
+    color: var(--vis-brand-hover);
   }
 
-  .ap-nav-row.is-active .ap-nav-icon {
-    opacity: 1;
+  .ap-chrome :focus-visible, .ap-side :focus-visible {
+    outline: 2px solid var(--vis-text-on-accent);
+    outline-offset: 2px;
+  }
+
+  .ap-menu :focus-visible {
+    outline-color: var(--vis-focus-ring);
   }
 
   .ap-nav-icon {
     width: 16px;
     text-align: center;
     font-size: 13px;
-    opacity: .6;
     flex: none;
   }
 
@@ -567,6 +581,7 @@
   }
 
   .ap-page-title {
+    color: var(--vis-brand-hover);
     font-size: 28px;
     font-weight: 600;
     letter-spacing: -.021em;
@@ -617,7 +632,7 @@
     background: var(--vis-bg-surface);
     border: 1px solid var(--vis-border);
     border-radius: var(--vis-radius-3);
-    box-shadow: var(--vis-shadow-1);
+    box-shadow: none;
   }
 
   .card-header {
@@ -642,7 +657,8 @@
     font-size: 12px;
     font-weight: 500;
     text-transform: none;
-    color: var(--vis-text-muted);
+    color: var(--vis-slate);
+    background-color: var(--vis-bg-canvas);
     border-bottom: 1px solid var(--vis-border);
     padding: 12px 16px;
   }
@@ -670,13 +686,14 @@
   }
 
   .btn-primary {
-    background: var(--vis-accent);
-    border-color: var(--vis-accent);
+    font-weight: 600;
+    background: var(--vis-brand);
+    border-color: var(--vis-brand);
   }
 
   .btn-primary:hover {
-    background: var(--vis-accent-hover);
-    border-color: var(--vis-accent-hover);
+    background: var(--vis-brand-hover);
+    border-color: var(--vis-brand-hover);
   }
 
   .form-control,
@@ -689,12 +706,12 @@
 
   .form-control:focus,
   .form-select:focus {
-    border-color: var(--vis-accent);
+    border-color: var(--vis-focus-ring);
     box-shadow: var(--vis-shadow-focus);
   }
 
   a {
-    color: var(--vis-accent);
+    color: var(--vis-brand);
     text-decoration: none;
   }
 
@@ -710,28 +727,54 @@
   }
 
   .pagination .page-item.active .page-link {
-    background: var(--vis-accent);
+    background: var(--vis-brand);
     color: var(--vis-text-on-accent);
   }
 
   @media (max-width: 992px) {
-    .ap-shell {
-      flex-direction: column;
+    .ap-shell { flex-direction: column; }
+
+    .ap-chrome {
+      height: auto;
+      min-height: var(--ap-chrome-height);
+      position: relative;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      gap: 8px;
     }
+
+    .ap-chrome-end {
+      flex-wrap: wrap;
+      flex-shrink: 1;
+      gap: 6px;
+    }
+
+    .ap-chrome-end form { margin: 0; }
+    .ap-chip { padding: 0 9px; }
 
     .ap-side {
       width: 100%;
       position: static;
       max-height: none;
       display: flex;
-      flex-wrap: wrap;
-      gap: 16px;
-      padding: 12px 16px;
+      overflow-x: auto;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px 10px;
     }
 
     .ap-nav-group {
+      display: flex;
+      flex: none;
+      align-items: center;
+      gap: 4px;
       margin-bottom: 0;
     }
+
+    .ap-nav-label { display: none; }
+    .ap-nav-row { flex: none; white-space: nowrap; margin: 0; }
+    .ap-page-title { font-size: 24px; overflow-wrap: anywhere; }
+    .ap-page-header { margin-bottom: 18px; }
 
     .ap-main {
       width: 100%;
@@ -750,6 +793,10 @@
 
   .card:has(#dropdownMenuButton:disabled) .dropdown:has(#dropdownMenuButton) {
     visibility: hidden;
+  }
+
+  @media (max-width: 767px) {
+    .ap-chrome-end { margin-left: 0; }
   }
 
   .card:has(#dropdownMenuButton:disabled) table tr > :first-child {
@@ -904,8 +951,8 @@
   }
 
   .ap-confirm-btn.is-primary {
-    background: var(--vis-accent);
-    border-color: var(--vis-accent);
+    background: var(--vis-brand);
+    border-color: var(--vis-brand);
     color: var(--vis-text-on-accent);
   }
 

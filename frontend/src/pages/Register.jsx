@@ -193,9 +193,9 @@ fetchSuggestion();
                 className="visdom-btn"
                 style={{
                   flex: 1,
-                  backgroundColor: usernameMode === 'auto' ? 'var(--vis-accent)' : undefined,
+                  backgroundColor: usernameMode === 'auto' ? 'var(--vis-brand)' : undefined,
                   color: usernameMode === 'auto' ? 'var(--vis-text-on-accent)' : undefined,
-                  borderColor: usernameMode === 'auto' ? 'var(--vis-accent-hover)' : undefined,
+                  borderColor: usernameMode === 'auto' ? 'var(--vis-brand-hover)' : undefined,
                 }}
               >
                 Auto-generate
@@ -206,9 +206,9 @@ fetchSuggestion();
                 className="visdom-btn"
                 style={{
                   flex: 1,
-                  backgroundColor: usernameMode === 'custom' ? 'var(--vis-accent)' : undefined,
+                  backgroundColor: usernameMode === 'custom' ? 'var(--vis-brand)' : undefined,
                   color: usernameMode === 'custom' ? 'var(--vis-text-on-accent)' : undefined,
-                  borderColor: usernameMode === 'custom' ? 'var(--vis-accent-hover)' : undefined,
+                  borderColor: usernameMode === 'custom' ? 'var(--vis-brand-hover)' : undefined,
                 }}
               >
                 Choose my own
@@ -300,29 +300,22 @@ fetchSuggestion();
             />
           </div>
 
-          <button type="submit" disabled={submitting || !usernameReady} className="visdom-btn" style={{
-            width: '100%',
-            height: '32px',
-            backgroundColor: 'var(--vis-accent)',
-            color: 'var(--vis-text-on-accent)',
-            borderColor: 'var(--vis-accent-hover)',
-            marginTop: '6px'
-          }}>
+          <button type="submit" disabled={submitting || !usernameReady} className="visdom-btn">
             {submitting ? 'Creating account...' : 'Create Account'}
           </button>
         </form>
 
         <div style={{ textAlign: 'center', marginTop: '20px', fontSize: '13px', color: 'var(--vis-text-muted)' }}>
           Already have an account?{' '}
-          <Link to={`/login${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-accent)', textDecoration: 'none', fontWeight: '600' }}>
+          <Link to={`/login${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-brand)', textDecoration: 'none', fontWeight: '600' }}>
             Sign in
           </Link>
         </div>
 
-        <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '12px', color: 'var(--vis-text-muted)' }}>
-          <Link to={`/privacy${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-accent)' }}>Privacy</Link>
+        <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '13px', color: 'var(--vis-text-muted)' }}>
+          <Link to={`/privacy${location.search}`} state={{ from: location.state?.from }}>Privacy</Link>
           {' · '}
-          <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-accent)' }}>Cookies</Link>
+          <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }}>Cookies</Link>
         </div>
       </div>
     </div>

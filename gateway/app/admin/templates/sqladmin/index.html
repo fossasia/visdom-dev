@@ -19,21 +19,21 @@
     background: var(--vis-bg-surface);
     border: 1px solid var(--vis-border);
     border-radius: var(--vis-radius-3);
-    box-shadow: var(--vis-shadow-1);
     padding: 22px 24px;
     text-decoration: none;
     color: inherit;
-    transition: transform .2s var(--ap-ease), box-shadow .2s var(--ap-ease);
+    transition: transform .2s var(--ap-ease), border-color .2s var(--ap-ease);
   }
 
   .ap-stat:hover {
     text-decoration: none;
     color: inherit;
     transform: translateY(-2px);
-    box-shadow: var(--vis-shadow-2);
+    border-color: var(--vis-brand);
   }
 
   .ap-stat-value {
+    color: var(--vis-brand);
     font-size: 40px;
     font-weight: 600;
     line-height: 1.05;
@@ -49,6 +49,7 @@
   }
 
   .ap-section-title {
+    color: var(--vis-brand-hover);
     font-size: 20px;
     font-weight: 600;
     letter-spacing: -.017em;
@@ -69,7 +70,6 @@
     background: var(--vis-bg-surface);
     border: 1px solid var(--vis-border);
     border-radius: var(--vis-radius-3);
-    box-shadow: var(--vis-shadow-1);
     padding: 18px 20px;
     text-decoration: none;
     color: inherit;
@@ -101,11 +101,22 @@
     background: var(--vis-bg-surface);
     border: 1px solid var(--vis-border);
     border-radius: var(--vis-radius-3);
-    box-shadow: var(--vis-shadow-1);
     padding: 18px 20px;
     font-size: 14px;
     color: var(--vis-text-muted);
     margin-bottom: 32px;
+  }
+
+  @media (max-width: 992px) {
+    .ap-stats {
+      grid-template-columns: repeat(auto-fit, minmax(134px, 1fr));
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+    .ap-stat { padding: 14px 16px; }
+    .ap-stat-value { font-size: 30px; }
+    .ap-stat-label { margin-top: 3px; }
+    .ap-section-title { font-size: 17px; }
   }
 </style>
 

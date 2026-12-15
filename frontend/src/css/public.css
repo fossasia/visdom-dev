@@ -1,0 +1,48 @@
+/* Copyright 2017-present, The Visdom Authors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+.auth-wrapper { background: var(--vis-accent-subtle); }
+.auth-panel { border-color: var(--vis-border); }
+.auth-panel a, .auth-panel .visdom-logo { color: var(--vis-brand); }
+.auth-panel .visdom-input { border-color: var(--vis-text-muted); }
+.auth-panel .visdom-input:focus {
+  border-color: var(--vis-focus-ring);
+  box-shadow: var(--vis-shadow-focus);
+}
+
+.auth-panel .visdom-btn[type="submit"] {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+  font-weight: 600;
+  background-color: var(--vis-brand);
+  border-color: var(--vis-brand);
+  color: var(--vis-text-on-accent);
+}
+
+.auth-panel .visdom-btn[type="submit"]:enabled:hover {
+  background-color: var(--vis-brand-hover);
+  border-color: var(--vis-brand-hover);
+}
+
+/* The chart series keep their data colours. All pane titles use one strip. */
+.st-page .st-pane-strip {
+  background: var(--vis-accent-subtle);
+  color: var(--vis-brand-hover);
+  font-weight: 600;
+}
+
+.st-page .st-pitch {
+  background: var(--vis-brand);
+  color: var(--vis-text-on-accent);
+}
+
+.st-pitch p { color: var(--vis-accent-subtle); }
+
+.st-pitch .st-btn {
+  background: var(--vis-bg-surface);
+  color: var(--vis-brand-hover) !important;
+}
+
+.st-pitch .st-btn:hover { background: var(--vis-accent-subtle); }
+.st-page .st-pitch :focus-visible { outline-color: var(--vis-text-on-accent); }

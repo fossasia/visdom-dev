@@ -17,12 +17,15 @@ button, input, select, textarea, pre, code, kbd, samp {
 }
 
 a {
-  color: var(--vis-accent);
+  color: var(--vis-brand);
 }
 
 :focus-visible {
-  outline-color: var(--vis-focus-ring);
+  outline: 2px solid var(--vis-focus-ring);
+  outline-offset: 2px;
 }
+
+.gc-sidebar :focus-visible { outline-color: var(--vis-text-on-accent); }
 
 body {
   margin: 0;
@@ -56,7 +59,7 @@ body {
   font-weight: 700;
   font-size: 16px;
   letter-spacing: -0.5px;
-  color: var(--vis-accent);
+  color: var(--vis-brand);
   text-decoration: none;
 }
 
@@ -161,7 +164,6 @@ body {
 
 /* Auth Pages Centering Layout */
 .auth-wrapper {
-  background-color: var(--vis-bg-canvas);
   min-height: 100vh;
   display: flex;
   justify-content: center;
@@ -201,8 +203,11 @@ body {
 }
 
 .gc-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-weight: 700;
-  font-size: 17px;
+  font-size: 20px;
   letter-spacing: -0.5px;
   color: var(--vis-text-on-accent);
   text-decoration: none;
@@ -247,7 +252,7 @@ body {
 .gc-sidebar-user {
   padding: 0 6px;
   font-size: 12px;
-  color: var(--vis-text-on-dark-muted);
+  color: var(--vis-text-on-accent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -267,12 +272,13 @@ body {
 }
 
 .gc-sidebar-user-btn:hover {
-  background: var(--vis-on-dark-hover);
+  background: var(--vis-on-dark-active);
   color: var(--vis-text-on-accent);
 }
 
 .gc-main {
   flex: 1;
+  min-width: 0;
   padding: 28px 32px 48px;
   max-width: 1120px;
   width: 100%;
@@ -283,7 +289,6 @@ body {
   background: var(--vis-bg-surface);
   border: 1px solid var(--vis-border);
   border-radius: var(--vis-radius-3);
-  box-shadow: var(--vis-shadow-1);
   padding: 20px;
   color: var(--vis-text);
 }
@@ -298,18 +303,19 @@ body {
 }
 
 .gc-panel-title {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 17px;
+  letter-spacing: -.014em;
+  font-weight: 650;
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--vis-text);
+  color: var(--vis-brand-hover);
 }
 
 .gc-panel-sub {
   font-size: 13px;
   color: var(--vis-text-muted);
-  line-height: 1.5;
+  line-height: 1.55;
   margin: 0 0 16px 0;
 }
 
@@ -391,7 +397,7 @@ body {
   border-radius: var(--vis-radius-2);
   border: none;
   background: var(--vis-clear);
-  color: var(--vis-accent);
+  color: var(--vis-brand);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -408,20 +414,22 @@ body {
   border-radius: var(--vis-radius-2);
   border: none;
   background: var(--vis-clear);
-  color: var(--vis-text-on-dark-muted);
-  font-size: 13px;
-  font-weight: 600;
+  color: var(--vis-text-on-accent);
+  font-size: 14px;
+  min-height: 38px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   text-align: left;
   width: 100%;
 }
 
-.gc-tab:hover { color: var(--vis-text-on-accent); background: var(--vis-on-dark-hover); }
+.gc-tab:hover { color: var(--vis-text-on-accent); background: var(--vis-on-dark-active); }
 
 .gc-tab.active {
-  color: var(--vis-text-on-accent);
-  background: var(--vis-accent);
+  color: var(--vis-brand-hover);
+  background: var(--vis-bg-surface);
+  font-weight: 650;
 }
 
 .gc-tab-viz {
@@ -453,12 +461,12 @@ body {
 .gc-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .gc-btn-primary {
-  border: 1px solid var(--vis-accent-hover);
-  background: var(--vis-accent);
+  border: 1px solid var(--vis-brand);
+  background: var(--vis-brand);
   color: var(--vis-text-on-accent);
 }
 
-.gc-btn-primary:hover { background: var(--vis-accent-hover); }
+.gc-btn-primary:hover { background: var(--vis-brand-hover); border-color: var(--vis-brand-hover); }
 
 .gc-btn-danger {
   border: 1px solid var(--vis-danger);
@@ -472,6 +480,7 @@ body {
 
 /* Sidebar-local button variant (readable against the navy background) */
 .gc-sidebar .gc-btn {
+  text-decoration: none;
   background: var(--vis-on-dark-hover);
   border-color: var(--vis-on-dark-border);
   color: var(--vis-text-on-accent);
@@ -517,7 +526,7 @@ body {
   border-radius: var(--vis-radius-1);
 }
 
-.gc-badge-admin { background: var(--vis-accent-subtle); color: var(--vis-accent-hover); border: 1px solid var(--vis-accent-border); }
+.gc-badge-admin { background: var(--vis-accent-subtle); color: var(--vis-brand-hover); border: 1px solid var(--vis-accent-border); }
 .gc-badge-member { background: var(--vis-bg-subtle); color: var(--vis-text); border: 1px solid var(--vis-border-strong); }
 .gc-badge-viewer { background: var(--vis-bg-canvas); color: var(--vis-text-muted); border: 1px solid var(--vis-border); }
 .gc-badge-active { background: var(--vis-success-subtle); color: var(--vis-success-text); border: 1px solid var(--vis-success-border); }
@@ -532,7 +541,7 @@ body {
   padding: 12px 14px;
   border-radius: var(--vis-radius-2);
   border: 1px solid var(--vis-border);
-  background: var(--vis-bg-canvas);
+  background: var(--vis-bg-surface);
   margin-bottom: 8px;
 }
 
@@ -565,6 +574,9 @@ body {
   width: 100%;
   max-width: 420px;
   padding: 24px;
+  max-height: 100%;
+  overflow-y: auto;
+  box-shadow: var(--vis-shadow-2);
 }
 
 .gc-modal-wide {
@@ -610,7 +622,7 @@ body {
   margin-bottom: 18px;
 }
 
-.gc-modal-title { font-size: 16px; font-weight: 700; color: var(--vis-text); }
+.gc-modal-title { font-size: 16px; font-weight: 700; color: var(--vis-brand-hover); }
 
 .gc-modal-close {
   background: var(--vis-clear);
@@ -729,15 +741,29 @@ body {
 .gc-meter-label {
   display: flex;
   justify-content: space-between;
-  font-size: 12px;
-  color: var(--vis-text-muted);
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  color: var(--vis-slate);
   margin-bottom: 6px;
 }
+
+.gc-meter-label span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vis-text);
+  font-weight: 550;
+}
+
+.gc-meter-label span:last-child { text-align: right; }
 
 .gc-meter-track {
   height: 8px;
   border-radius: var(--vis-radius-pill);
-  background: var(--vis-bg-subtle);
+  background: var(--vis-accent-subtle);
   overflow: hidden;
 }
 
@@ -812,7 +838,7 @@ body {
 
 .gc-legal-back {
   font-size: 13px;
-  color: var(--vis-accent);
+  color: var(--vis-brand);
   text-decoration: none;
 }
 
@@ -840,4 +866,72 @@ body {
   font-size: 14px;
   line-height: 1.6;
   color: var(--vis-text);
+}
+
+/* Put the existing navigation above the content on narrow screens. */
+@media (max-width: 767px) {
+  .gc-shell { flex-direction: column; }
+  .gc-sidebar {
+    position: static;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+    padding: 12px 14px 0;
+  }
+  .gc-logo { padding: 0; font-size: 18px; }
+  .gc-ws-switcher { margin: 0; min-width: 0; justify-self: end; max-width: 100%; width: max-content; }
+  .gc-sidebar-nav {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    overflow: visible;
+    margin: 0;
+  }
+  .gc-tab {
+    width: auto;
+    flex: 1 0 auto;
+    font-size: 12px;
+    min-height: 36px;
+    padding: 8px 6px;
+    justify-content: center;
+  }
+  .gc-tab svg { display: none; }
+  .gc-tab-viz { margin: 0; border-top: none; }
+  .gc-sidebar-footer {
+    grid-column: 1 / -1;
+    flex-flow: row wrap;
+    align-items: center;
+    margin: 0;
+    padding: 6px 0 10px;
+    gap: 4px;
+  }
+  .gc-sidebar .gc-btn, .gc-sidebar-user-btn {
+    width: auto;
+    min-width: 0;
+    font-size: 12px;
+    gap: 4px;
+    padding: 0 6px;
+    height: 32px;
+  }
+  .gc-sidebar-user-btn { flex: 1 1 64px; }
+  .gc-main { padding: 16px 12px 32px; }
+  .gc-panel { padding: 15px; }
+  .gc-panel-title { font-size: 16px; }
+  .gc-panel-header { flex-wrap: wrap; gap: 8px; }
+  .gc-row { flex-wrap: wrap; gap: 8px; padding: 10px; }
+  .gc-row > div { min-width: 0; overflow-wrap: anywhere; }
+  .gc-row-meta { gap: 6px; }
+  .gc-row:has(.gc-select) { flex-direction: column; align-items: stretch; }
+  .gc-row:has(.gc-select) > div:last-child { justify-content: flex-end; }
+  .gc-row:has(.gc-select) .gc-select { flex: 1; }
+  .gc-meter-label { flex-wrap: wrap; gap: 4px; font-size: 12px; }
+  .gc-meter-label span:first-child { max-width: 100%; overflow-wrap: anywhere; }
+  .gc-meter-label span:last-child { margin-left: auto; }
+  .gc-modal-overlay { padding: 12px; }
+  .gc-modal { min-width: 0; max-width: 100%; padding: 18px; }
+  .gc-select { min-width: 0; }
 }

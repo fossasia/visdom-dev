@@ -81,7 +81,7 @@ const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, 
 
   return (
     <ModalPortal onClose={onClose} wide>
-      <div className="gc-modal-header">
+      <div className="gc-modal-header gc-workspace-picker-header">
         <span className="gc-modal-title">Select a workspace</span>
         <div className="gc-flex-row-center">
           <button type="button" className="gc-btn gc-btn-primary" onClick={() => setShowCreateModal(true)}>
@@ -94,7 +94,7 @@ const SelectWorkspaceModal = ({ workspaces, activeWorkspace, onClose, onSwitch, 
         </div>
       </div>
 
-      <div className="gc-mb-lg relative">
+      <div className="gc-mb-lg gc-workspace-search">
         <Search
           size={14}
           className="gc-absolute-search-icon"
