@@ -167,7 +167,7 @@ fetchSuggestion();
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div>
-            <label htmlFor="register-email" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' }}>
+            <label htmlFor="register-email" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)', marginBottom: '6px' }}>
               Email Address
             </label>
             <input
@@ -184,7 +184,7 @@ fetchSuggestion();
           </div>
 
           <div>
-            <label htmlFor="register-username" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' }}>
+            <label htmlFor="register-username" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)', marginBottom: '6px' }}>
               Username
             </label>
 
@@ -281,7 +281,7 @@ fetchSuggestion();
           </div>
 
           <div>
-            <label htmlFor="register-password" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' }}>
+            <label htmlFor="register-password" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)', marginBottom: '6px' }}>
               Password
             </label>
             <PasswordInput
@@ -295,7 +295,7 @@ fetchSuggestion();
           </div>
 
           <div>
-            <label htmlFor="register-confirm" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' }}>
+            <label htmlFor="register-confirm" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)', marginBottom: '6px' }}>
               Confirm Password
             </label>
             <PasswordInput
@@ -308,14 +308,7 @@ fetchSuggestion();
             />
           </div>
 
-          <button type="submit" disabled={submitting || !usernameReady} className="visdom-btn" style={{
-            width: '100%',
-            height: '32px',
-            backgroundColor: 'var(--vis-brand)',
-            color: 'var(--vis-text-on-accent)',
-            borderColor: 'var(--vis-brand-hover)',
-            marginTop: '6px'
-          }}>
+          <button type="submit" disabled={submitting || !usernameReady} className="visdom-btn">
             {submitting ? 'Creating account...' : 'Create Account'}
           </button>
         </form>
@@ -328,9 +321,9 @@ fetchSuggestion();
         </div>
 
         <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '13px', color: 'var(--vis-text-muted)' }}>
-          <Link to={`/privacy${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-text-muted)' }}>Privacy</Link>
+          <Link to={`/privacy${location.search}`} state={{ from: location.state?.from }}>Privacy</Link>
           {' · '}
-          <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-text-muted)' }}>Cookies</Link>
+          <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }}>Cookies</Link>
         </div>
       </div>
     </div>

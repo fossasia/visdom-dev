@@ -27,22 +27,22 @@
   color: inherit;
   text-decoration: none;
 }
-.site-brand { gap: 8px; font-size: 24px; font-weight: 730; letter-spacing: -.045em; }
-.site-brand img { border-radius: 5px; }
+.site-brand { color: var(--vis-brand); gap: 8px; font-size: 24px; font-weight: 730; letter-spacing: -.035em; }
+.site-brand img { border-radius: var(--vis-radius-2); }
 .site-links { display: flex; align-items: center; gap: clamp(12px, 2vw, 32px); }
 .site-links a, .site-menu { font-size: 14px; font-weight: 600; }
 .site-links a:hover, .site-footer a:hover { text-decoration: underline; }
-.site-links .site-primary { padding: 0 17px; background: var(--pub-blue); color: var(--pub-white); border-radius: 4px; }
+.site-links .site-primary { padding: 0 17px; background: var(--pub-blue); color: var(--pub-white); border-radius: var(--vis-radius-2); }
 .site-menu {
   display: none;
   gap: 8px;
   cursor: pointer;
   background: var(--pub-white);
   border: 1px solid var(--pub-rule);
-  border-radius: 4px;
+  border-radius: var(--vis-radius-2);
   padding: 0 12px;
 }
-.site-header dialog { inset: 6px var(--site-gutter) auto auto; padding: 0; margin: 0; border: 1px solid var(--pub-rule); border-radius: 6px; width: min(320px, calc(100% - 32px)); color: inherit; }
+.site-header dialog { inset: 6px var(--site-gutter) auto auto; padding: 0; margin: 0; border: 1px solid var(--pub-rule); border-radius: var(--vis-radius-2); width: min(320px, calc(100% - 32px)); color: inherit; }
 .site-header dialog::backdrop { background: color-mix(in srgb, var(--pub-night) 45%, transparent); }
 .site-menu-inner { padding: 12px; display: grid; justify-items: end; gap: 8px; }
 .site-menu-inner nav { display: grid; gap: 2px; width: 100%; }
@@ -84,7 +84,7 @@
   font-weight: 700;
   letter-spacing: -.065em;
 }
-@supports (clip-path: url("#letters")) and (color: color-mix(in srgb, black, white)) {
+@supports (clip-path: url("#letters")) and (color: color-mix(in srgb, currentColor, transparent)) {
   .site-wordmark-plots { display: inline; }
 }
 .site-layout :focus-visible { outline: 3px solid var(--pub-blue); outline-offset: 2px; }
@@ -105,7 +105,7 @@
   --panel-border: var(--pub-rule);
   --panel-bg: var(--pub-white);
   min-width: 0;
-  box-shadow: none;
+  box-shadow: var(--vis-shadow-1);
 }
 .site-layout .auth-panel :is(input, button, a), .site-layout .gc-legal a { min-height: 44px; min-width: 44px; }
 .site-layout :is(.auth-panel, .gc-legal) a { display: inline-flex; align-items: center; }

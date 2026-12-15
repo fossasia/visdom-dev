@@ -1,8 +1,7 @@
 /* Copyright 2017-present, The Visdom Authors */
 import { Link, useLocation } from 'react-router-dom';
 
-const LABEL = { display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' };
-const BUTTON = { width: '100%', height: '32px', backgroundColor: 'var(--vis-brand)', color: 'var(--vis-text-on-accent)', borderColor: 'var(--vis-brand-hover)', marginTop: '6px' };
+const LABEL = { display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)', marginBottom: '6px' };
 const NOTE = { textAlign: 'center', marginTop: '20px', fontSize: '13px', color: 'var(--vis-text-muted)' };
 
 export const AuthLabel = ({ children, htmlFor }) => (
@@ -10,7 +9,7 @@ export const AuthLabel = ({ children, htmlFor }) => (
 );
 
 export const AuthSubmit = ({ busy, busyText, children }) => (
-  <button type="submit" disabled={busy} className="visdom-btn" style={BUTTON}>
+  <button type="submit" disabled={busy} className="visdom-btn">
     {busy ? busyText : children}
   </button>
 );

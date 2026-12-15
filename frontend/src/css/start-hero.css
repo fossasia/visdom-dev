@@ -18,22 +18,19 @@
   gap: clamp(10px, 1.6vh, 22px);
   container-type: inline-size;
   padding: clamp(14px, 1.6vw, 40px);
-  background: var(--pub-night);
-  color: var(--pub-white);
 }
 
 .st-pitch h1 {
   max-width: 15ch;
-  font-size: clamp(34px, min(15.5cqi, 12.5dvh), 84px);
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -.045em;
+  font-size: clamp(34px, min(14.2cqi, 11.5dvh), 84px);
+  font-weight: 750;
+  line-height: 1.03;
+  letter-spacing: -.032em;
   text-wrap: balance;
 }
 
 .st-pitch p {
   max-width: 43ch;
-  color: var(--pub-light-ink);
   font-size: clamp(14px, 1.15vw, 19px);
   line-height: 1.45;
 }
@@ -65,11 +62,9 @@
 .st-pane-strip {
   display: flex;
   align-items: center;
-  min-height: 24px;
+  min-height: 30px;
   padding: 3px clamp(6px, .65vw, 16px);
-  background: var(--st-plot-colour);
-  color: var(--pub-white);
-  font: 600 clamp(13px, .78vw, 16px)/1.25 var(--pub-mono);
+  font: 600 clamp(12px, .95vw, 15px)/1.25 var(--vis-font-ui);
 }
 
 .st-pane-strip:has(.st-live-toggle) {
@@ -80,18 +75,22 @@
 
 .st-live-toggle {
   flex: none;
-  min-height: 44px;
+  min-height: 30px;
   min-width: 44px;
   padding: 0 4px;
   border: 0;
   background: transparent;
-  color: var(--pub-white);
+  color: inherit;
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
 }
 
-.st-page .st-live-toggle:focus-visible { outline: 2px solid var(--pub-white); outline-offset: -3px; }
+@media (pointer: coarse) {
+  .st-live-toggle { min-height: 44px; }
+}
+
+.st-page .st-live-toggle:focus-visible { outline: 2px solid var(--vis-brand-hover); outline-offset: -3px; }
 
 .st-pane-body {
   position: relative;
@@ -119,7 +118,7 @@
   width: 10px;
   height: 10px;
   transform: translate(-50%, -50%);
-  border-radius: 50%;
+  border-radius: var(--vis-radius-round);
   background: var(--st-plot-colour, var(--pub-blue));
   border: 2px solid var(--pub-white);
   box-shadow: 0 0 0 1px var(--st-plot-colour, var(--pub-blue));
@@ -127,7 +126,7 @@
 
 .st-readout, .st-live {
   padding: 3px 6px;
-  border-radius: 3px;
+  border-radius: var(--vis-radius-1);
   font: 600 13px/1.3 var(--pub-font);
   font-variant-numeric: tabular-nums;
 }
@@ -143,7 +142,7 @@
   top: 6px;
   right: 6px;
   color: var(--pub-green);
-  background: var(--pub-mint);
+  background: var(--vis-bg-surface);
 }
 
 .st-heat, .st-samples {
@@ -182,18 +181,20 @@
 
 .st-samples {
   grid-template: repeat(2, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr));
-  background: var(--pub-ink);
+  background: var(--vis-slate);
+  padding: 0;
+  gap: 1px;
 }
 
 .st-samples svg {
   width: 100%;
   height: 100%;
   padding: 6%;
-  background: var(--pub-night);
+  background: var(--vis-bg-dark-raised);
   color: var(--pub-white);
 }
 
-.st-samples svg:nth-child(3n) { color: var(--pub-light-muted); }
+.st-samples svg:nth-child(3n) path { opacity: .74; }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .st-pane { transition: transform .15s; }

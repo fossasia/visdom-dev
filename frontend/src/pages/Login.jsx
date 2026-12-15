@@ -126,7 +126,7 @@ const Login = () => {
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div>
-            <label htmlFor="login-email" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' }}>
+            <label htmlFor="login-email" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)', marginBottom: '6px' }}>
               Email Address
             </label>
             <input
@@ -143,7 +143,7 @@ const Login = () => {
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '6px' }}>
-              <label htmlFor="login-password" style={{ fontSize: '13px', fontWeight: '600', color: 'var(--vis-text-muted)' }}>
+              <label htmlFor="login-password" style={{ fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)' }}>
                 Password
               </label>
               <Link to="/forgot-password" state={{ email }} style={{ fontSize: '13px', color: 'var(--vis-brand)', textDecoration: 'none' }}>
@@ -160,14 +160,7 @@ const Login = () => {
             />
           </div>
 
-          <button type="submit" disabled={loading || submitting} className="visdom-btn" style={{
-            width: '100%',
-            height: '32px',
-            backgroundColor: 'var(--vis-brand)',
-            color: 'var(--vis-text-on-accent)',
-            borderColor: 'var(--vis-brand-hover)',
-            marginTop: '6px'
-          }}>
+          <button type="submit" disabled={loading || submitting} className="visdom-btn">
             {loading ? 'Checking session...' : submitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
@@ -180,9 +173,9 @@ const Login = () => {
         </div>
 
         <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '13px', color: 'var(--vis-text-muted)' }}>
-          <Link to={`/privacy${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-text-muted)' }}>Privacy</Link>
+          <Link to={`/privacy${location.search}`} state={{ from: location.state?.from }}>Privacy</Link>
           {' · '}
-          <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-text-muted)' }}>Cookies</Link>
+          <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }}>Cookies</Link>
         </div>
       </div>
     </main>

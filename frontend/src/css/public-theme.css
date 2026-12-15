@@ -22,5 +22,4 @@
   --pub-light-ink: var(--vis-text-on-dark-muted);
   --pub-light-muted: var(--vis-border-strong);
   --pub-font: var(--vis-font-ui);
-  --pub-mono: ui-monospace, monospace;
 }

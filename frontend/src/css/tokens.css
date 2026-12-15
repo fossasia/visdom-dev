@@ -1,6 +1,6 @@
 /* Copyright 2017-present, The Visdom Authors */
 
-/* Mirror this block in gateway/app/admin/templates/sqladmin/layout.html. */
+/* Shared Visdom styles. Change values in frontend/src/css/tokens.css. */
 :root {
   /* Brand, actions and selection */
   --vis-brand: #3b5998;
@@ -31,6 +31,7 @@
   --vis-success: #3f9d3f;
   --vis-success-text: #1e7e34;
   --vis-warning: #e0912f;
+  --vis-warning-text: #8a5a00;
   --vis-danger: #e5484d;
   --vis-danger-text: #b52b27;
   --vis-danger-hover: #c9302c;
