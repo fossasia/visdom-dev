@@ -97,26 +97,26 @@ const Login = () => {
         <div style={{ textAlign: 'center', marginBottom: '24px' }}>
           <h2 className="visdom-logo" style={{ fontSize: '24px', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
             <Link to="/" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'inherit', textDecoration: 'none' }}>
-              <img src="/logo.svg" alt="Visdom Logo" style={{ height: '32px', width: '32px', borderRadius: '4px' }} />
+              <img src="/logo.svg" alt="Visdom Logo" style={{ height: '32px', width: '32px', borderRadius: 'var(--vis-radius-1)' }} />
               <span>visdom</span>
             </Link>
           </h2>
-          <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{wantsStaffConsole ? 'Sign in to the staff console' : 'Sign in to manage your workspaces'}</div>
+          <div style={{ color: 'var(--vis-text-muted)', fontSize: '13px' }}>{wantsStaffConsole ? 'Sign in to the staff console' : 'Sign in to manage your workspaces'}</div>
         </div>
 
         {!loading && user && !user.has_staff_access && wantsStaffConsole && (
-          <div role="status" style={{ color: 'var(--text-muted)', fontSize: '13px', marginBottom: '16px', textAlign: 'center' }}>
+          <div role="status" style={{ color: 'var(--vis-text-muted)', fontSize: '13px', marginBottom: '16px', textAlign: 'center' }}>
             You are signed in as {user.email}, which has no staff access. Sign in with a staff account to continue.
           </div>
         )}
 
         {error && (
           <div style={{
-            background: 'rgba(217, 83, 79, 0.1)',
-            border: '1px solid var(--danger-bg)',
-            borderRadius: '2px',
+            background: 'var(--vis-danger-subtle)',
+            border: '1px solid var(--vis-danger-border)',
+            borderRadius: 'var(--vis-radius-3)',
             padding: '10px',
-            color: 'var(--danger-bg)',
+            color: 'var(--vis-danger-text)',
             fontSize: '13px',
             marginBottom: '16px'
           }}>
@@ -126,7 +126,7 @@ const Login = () => {
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div>
-            <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' }}>
               Email Address
             </label>
             <input
@@ -141,10 +141,10 @@ const Login = () => {
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '6px' }}>
-              <label style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)' }}>
+              <label style={{ fontSize: '12px', fontWeight: '600', color: 'var(--vis-text-muted)' }}>
                 Password
               </label>
-              <Link to="/forgot-password" state={{ email }} style={{ fontSize: '12px', color: '#3b5998', textDecoration: 'none' }}>
+              <Link to="/forgot-password" state={{ email }} style={{ fontSize: '12px', color: 'var(--vis-accent)', textDecoration: 'none' }}>
                 Forgot password?
               </Link>
             </div>
@@ -160,26 +160,26 @@ const Login = () => {
           <button type="submit" disabled={loading || submitting} className="visdom-btn" style={{
             width: '100%',
             height: '32px',
-            backgroundColor: '#3b5998',
-            color: '#ffffff',
-            borderColor: '#2f477a',
+            backgroundColor: 'var(--vis-accent)',
+            color: 'var(--vis-text-on-accent)',
+            borderColor: 'var(--vis-accent-hover)',
             marginTop: '6px'
           }}>
             {loading ? 'Checking session...' : submitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
 
-        <div style={{ textAlign: 'center', marginTop: '20px', fontSize: '13px', color: 'var(--text-muted)' }}>
+        <div style={{ textAlign: 'center', marginTop: '20px', fontSize: '13px', color: 'var(--vis-text-muted)' }}>
           Don't have an account?{' '}
-          <Link to={`/register${location.search}`} state={{ from: location.state?.from }} style={{ color: '#3b5998', textDecoration: 'none', fontWeight: '600' }}>
+          <Link to={`/register${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-accent)', textDecoration: 'none', fontWeight: '600' }}>
             Sign up
           </Link>
         </div>
 
-        <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '12px', color: 'var(--text-muted)' }}>
-          <Link to={`/privacy${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--text-muted)' }}>Privacy</Link>
+        <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '12px', color: 'var(--vis-text-muted)' }}>
+          <Link to={`/privacy${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-accent)' }}>Privacy</Link>
           {' · '}
-          <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--text-muted)' }}>Cookies</Link>
+          <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }} style={{ color: 'var(--vis-accent)' }}>Cookies</Link>
         </div>
       </div>
     </div>
