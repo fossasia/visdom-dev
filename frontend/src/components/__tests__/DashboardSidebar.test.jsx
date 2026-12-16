@@ -1,12 +1,17 @@
 /* Copyright 2017-present, The Visdom Authors
  * SPDX-License-Identifier: Apache-2.0
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { useLayoutEffect } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import DashboardSidebar from '../DashboardSidebar';
+import { clearAppStorage } from '../../utils/storage';
 
-const preference = 'visdom:sidebar-pinned';
+const preference = 'visdom.ui.sidebar-pinned';
 const toggle = () => screen.getByRole('button', { name: 'Pin sidebar' });
 
 afterEach(() => {
@@ -14,18 +19,60 @@ afterEach(() => {
   localStorage.removeItem(preference);
 });
 
-it('starts pinned and shares the pin setting with the staff console across page loads', async () => {
+it('starts pinned and retains the browser preference across sign-out and sign-in', async () => {
   const user = userEvent.setup();
   const { unmount } = render(<DashboardSidebar />);
   expect(toggle()).toHaveAttribute('aria-pressed', 'true');
   await user.click(toggle());
   expect(localStorage.getItem(preference)).toBe('false');
   unmount();
+  clearAppStorage();
   render(<DashboardSidebar />);
   expect(toggle()).toHaveAttribute('aria-pressed', 'false');
   localStorage.setItem(preference, 'true');
   fireEvent(window, new StorageEvent('storage', { key: preference }));
   expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('picks up changes made after the first render but before the listener is ready', () => {
+  function OtherTab() {
+    useLayoutEffect(() => {
+      localStorage.setItem(preference, 'false');
+    }, []);
+    return null;
+  }
+  render(<DashboardSidebar><OtherTab /></DashboardSidebar>);
+  expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+});
+
+it('shares pin changes in both directions with the staff sidebar', async () => {
+  const user = userEvent.setup();
+  render(<DashboardSidebar />);
+
+  // Run the staff template's own script in a separate tab with shared storage.
+  const template = resolve(import.meta.dirname, '../../../../gateway/app/admin/templates/sqladmin/layout.html');
+  const staffLayout = readFileSync(template, 'utf8');
+  const staff = new DOMParser().parseFromString(staffLayout, 'text/html');
+  const staffWindow = new EventTarget();
+  const shell = staff.querySelector('.ap-shell');
+  const button = staff.querySelector('.ap-sidebar-pin');
+  const script = shell.querySelector('script');
+  Object.defineProperty(staff, 'currentScript', { value: script });
+  runInNewContext(script.textContent, { document: staff, window: staffWindow, localStorage });
+  staff.dispatchEvent(new Event('DOMContentLoaded'));
+  expect(shell.dataset.pinned).toBe('true');
+
+  // Browsers send a storage event to the other tab after each write.
+  button.click();
+  expect(shell.dataset.pinned).toBe('false');
+  expect(button.getAttribute('aria-pressed')).toBe('false');
+  fireEvent(window, new StorageEvent('storage', { key: preference }));
+  expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+
+  await user.click(toggle());
+  staffWindow.dispatchEvent(new StorageEvent('storage', { key: preference }));
+  expect(shell.dataset.pinned).toBe('true');
+  expect(button.getAttribute('aria-pressed')).toBe('true');
 });
 
 it('lets the next keyboard focus reopen a dismissed rail without pinning it', async () => {

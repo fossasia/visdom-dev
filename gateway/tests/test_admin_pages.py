@@ -97,7 +97,7 @@ def test_staff_sidebar_can_be_pinned_for_each_role(staff_panel, email):
     page = staff_panel(email).get("/admin/").text
     assert 'aria-label="Pin sidebar" aria-pressed="true"' in page
     assert 'aria-controls="ap-sidebar"' in page and 'id="ap-sidebar"' in page
-    assert 'visdom:sidebar-pinned' in page
+    assert 'visdom.ui.sidebar-pinned' in page
 
 
 def test_the_detail_pages_render(staff_panel):

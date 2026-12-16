@@ -4,8 +4,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 
-// The staff console reads the same preference on this origin.
-const PIN_KEY = 'visdom:sidebar-pinned';
+// Shared with the staff console and kept separate from account data cleared at sign-out.
+const PIN_KEY = 'visdom.ui.sidebar-pinned';
 
 function readPin() {
   try {
@@ -22,12 +22,14 @@ export default function DashboardSidebar({ children }) {
 
   useEffect(() => {
     const sync = (event) => {
-      if (event.key && event.key !== PIN_KEY) return;
+      if (event?.key && event.key !== PIN_KEY) return;
       setPinned(readPin());
       setDismissed(false);
     };
     window.addEventListener('storage', sync);
     window.addEventListener('pageshow', sync);
+    // A different tab may have changed the preference since the first render.
+    sync();
     return () => {
       window.removeEventListener('storage', sync);
       window.removeEventListener('pageshow', sync);

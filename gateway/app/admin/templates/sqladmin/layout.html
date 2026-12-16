@@ -868,7 +868,7 @@
   <script>
     (() => {
       // Shared with the React dashboard. Set the width before the menu is drawn.
-      const key = "visdom:sidebar-pinned";
+      const key = "visdom.ui.sidebar-pinned";
       const shell = document.currentScript.parentElement;
       const toggle = document.querySelector(".ap-sidebar-pin");
       if (!toggle) return;
@@ -888,11 +888,11 @@
         }
       }
 
-      readPreference();
       window.addEventListener("pageshow", readPreference);
       window.addEventListener("storage", event => {
         if (event.key === key || event.key === null) readPreference();
       });
+      readPreference();
       toggle.addEventListener("click", () => {
         const pinned = shell.dataset.pinned !== "true";
         shell.toggleAttribute("data-dismissed", !pinned);
