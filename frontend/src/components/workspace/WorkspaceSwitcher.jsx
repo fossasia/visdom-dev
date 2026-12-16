@@ -1,10 +1,37 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Building2, ChevronDown } from 'lucide-react';
+import { api } from '../../context/AuthContext';
+import { invalidate } from '../../utils/requestCache';
+import { parseApiError } from '../../utils/helpers';
+import { useToast } from '../toast/useToast';
 import SelectWorkspaceModal from './SelectWorkspaceModal';
 
 const WorkspaceSwitcher = ({ workspaces, activeWorkspace, onSwitch, onCreated, onWorkspaceUpdated }) => {
   const [showSelect, setShowSelect] = useState(false);
+  const [starringIds, setStarringIds] = useState({});
+  const pendingStarIdsRef = useRef(new Set());
+  const toast = useToast();
+
+  const handleToggleStar = async (workspace) => {
+    if (pendingStarIdsRef.current.has(workspace.id)) return;
+    pendingStarIdsRef.current.add(workspace.id);
+    setStarringIds((prev) => ({ ...prev, [workspace.id]: true }));
+    try {
+      const response = await api.patch(`/workspaces/${workspace.id}/star`, { starred: !workspace.starred });
+      invalidate('/workspaces');
+      onWorkspaceUpdated(response.data);
+    } catch (err) {
+      toast.error(parseApiError(err, 'Failed to update starred workspace.'));
+    } finally {
+      pendingStarIdsRef.current.delete(workspace.id);
+      setStarringIds((prev) => {
+        const next = { ...prev };
+        delete next[workspace.id];
+        return next;
+      });
+    }
+  };
 
   return (
     <div className="gc-ws-switcher">
@@ -23,7 +50,8 @@ const WorkspaceSwitcher = ({ workspaces, activeWorkspace, onSwitch, onCreated, o
           onClose={() => setShowSelect(false)}
           onSwitch={onSwitch}
           onCreated={onCreated}
-          onWorkspaceUpdated={onWorkspaceUpdated}
+          starringIds={starringIds}
+          onToggleStar={handleToggleStar}
         />
       )}
     </div>

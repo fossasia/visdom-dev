@@ -131,6 +131,8 @@ def sentence(action, model, changes, subject) -> str:
                 lead += f" in workspace {changes['workspace']}"
             lead += f" from the {changes['deleted_from']} page"
         return lead + "."
+    elif verb == "sign_in":
+        return "Signed in."
     elif key == "user":
         if "trashed" in changes:
             lead = (
