@@ -23,6 +23,8 @@ from app.database import Base
 from app.dependencies import get_db
 from app.main import app
 
+pytest_plugins = ["postgres_helpers"]
+
 security.gensalt = lambda: bcrypt.gensalt(rounds=4)
 
 # Setup a clean in-memory SQLite database for testing
