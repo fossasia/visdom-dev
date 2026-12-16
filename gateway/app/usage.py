@@ -19,7 +19,16 @@ from sqlalchemy.orm import Session
 
 from app import bypass, invites
 from app.billing import LIMIT_KEYS, get_plan
-from app.models import APIKey, Membership, User, Workspace, WorkspaceInvite, WorkspaceUsageHour, utcnow
+from app.models import (
+    APIKey,
+    Membership,
+    User,
+    Workspace,
+    WorkspaceInvite,
+    WorkspaceInviteSend,
+    WorkspaceUsageHour,
+    utcnow,
+)
 
 # Maximum invite emails one workspace may send in a rolling 24-hour window.
 DAILY_INVITE_LIMIT = 50
@@ -96,26 +105,16 @@ def invites_waiting_in(db: Session, workspace_id) -> int:
 
 
 def invites_sent_last_24h(db: Session, workspace_id) -> int:
-    """Count invites sent by one workspace in the last 24 hours (both registered and unregistered)."""
+    """Count invite emails sent by one workspace in the last 24 hours."""
     since = utcnow() - datetime.timedelta(hours=24)
-    unregistered = (
-        db.query(WorkspaceInvite)
+    return (
+        db.query(WorkspaceInviteSend)
         .filter(
-            WorkspaceInvite.workspace_id == workspace_id,
-            WorkspaceInvite.created_at >= since,
+            WorkspaceInviteSend.workspace_id == workspace_id,
+            WorkspaceInviteSend.sent_at >= since,
         )
         .count()
     )
-    registered = (
-        db.query(Membership)
-        .filter(
-            Membership.workspace_id == workspace_id,
-            Membership.status == "pending_acceptance",
-            Membership.invited_at >= since,
-        )
-        .count()
-    )
-    return unregistered + registered
 
 
 def refuse_if_daily_invite_limit_reached(db: Session, owner: User, workspace_id) -> None:

@@ -23,7 +23,7 @@ from app.admin.activity import FilesKept, drop_workspace
 from app.config import settings
 from app.dependencies import commit_or_conflict, get_current_user, get_db
 from app.email import build_share_link_url, send_workspace_invite_email
-from app.models import Membership, SharedLink, User, Workspace, WorkspaceInvite, utcnow
+from app.models import Membership, SharedLink, User, Workspace, WorkspaceInvite, WorkspaceInviteSend, utcnow
 from app.schemas.workspace import (
     MemberInvite,
     MemberResponse,
@@ -319,7 +319,7 @@ def invite_member(
             user_id=invitee.id, workspace_id=workspace_id, role=invite.role, status="pending_acceptance",
             invited_at=utcnow()
         )
-        db.add(membership)
+        db.add_all([membership, WorkspaceInviteSend(workspace_id=workspace_id)])
         commit_or_conflict(
             db,
             "User is already a member of, or already has a pending invite to, this workspace.",
@@ -333,7 +333,7 @@ def invite_member(
     ws_invite = WorkspaceInvite(
         workspace_id=workspace_id, email=email_lower, role=invite.role, invited_by=current_user.id
     )
-    db.add(ws_invite)
+    db.add_all([ws_invite, WorkspaceInviteSend(workspace_id=workspace_id)])
     commit_or_conflict(db, "This email has already been invited to this workspace.")
     db.refresh(ws_invite)
     _dispatch_invite_email(
