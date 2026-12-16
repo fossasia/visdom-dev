@@ -1612,7 +1612,7 @@ class PermissionsView(BaseView):
     """
 
     name = "Permissions"
-    icon = "fa-solid fa-key"
+    icon = "fa-solid fa-user-lock"
     category = "People"
     category_icon = "fa-solid fa-users"
 

@@ -32,6 +32,7 @@ The project is under active development.
 - Old environments removed once they pass the plan's retention window, with a warning first (off until `RETENTION_ENFORCE` is set)
 - People can delete their own account, with a 30 day waiting period that signing in cancels
 - A staff console at `/admin/` with dashboard sign-in and staff roles: look up accounts and workspaces, suspend a workspace, manage memberships and staff, and read the audit trail
+- The dashboard and staff console share a sidebar setting in your browser. Both start pinned open. Use the top-left button to show only icons, then hover or tab into the sidebar to see labels without moving the page. Press Escape to dismiss the preview.
 - Privacy and cookie policy pages
 - A "Visualizations" link from the console into the visdom server, and a link back, with both on one origin and sharing the sign-in session
 
