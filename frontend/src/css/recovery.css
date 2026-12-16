@@ -1,0 +1,60 @@
+/* Copyright 2017-present, The Visdom Authors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+.recovery {
+  --text-muted: var(--vis-text-muted);
+  background: var(--vis-accent-subtle);
+  font-family: var(--vis-font-ui);
+}
+
+.recovery .auth-panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  background: var(--vis-bg-surface);
+  color: var(--vis-text);
+  border-color: var(--vis-border);
+  border-radius: var(--vis-radius-3);
+  box-shadow: var(--vis-shadow-1);
+}
+
+.recovery .visdom-logo { color: var(--vis-brand); }
+.recovery :is(input, button, a) { min-height: 44px; }
+.recovery a { display: inline-flex; align-items: center; }
+.recovery :is(input, button) { font-family: inherit; }
+.recovery :is(a, button):focus-visible { outline: 2px solid var(--vis-focus-ring); outline-offset: 2px; }
+.recovery .visdom-input, .recovery .visdom-btn { border-radius: var(--vis-radius-2); }
+.recovery .visdom-input {
+  background: var(--vis-bg-surface);
+  color: var(--vis-text);
+  border-color: var(--vis-text-muted);
+}
+.recovery .visdom-input:focus {
+  outline: 2px solid var(--vis-clear);
+  border-color: var(--vis-focus-ring);
+  box-shadow: var(--vis-shadow-focus);
+}
+.recovery .pw-field-input { padding-right: 52px; }
+.recovery .pw-field-toggle { width: 44px; color: var(--vis-text-muted); }
+.recovery .pw-field-toggle:hover { color: var(--vis-text); }
+
+.recovery .visdom-btn[type="submit"] {
+  width: 100%;
+  margin-top: 6px;
+  font-weight: 600;
+  background-color: var(--vis-brand);
+  border-color: var(--vis-brand);
+  color: var(--vis-text-on-accent);
+}
+
+.recovery .visdom-btn[type="submit"]:enabled:hover {
+  background-color: var(--vis-brand-hover);
+  border-color: var(--vis-brand-hover);
+}
+
+.auth-actions { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 16px; }
+.auth-actions :is(a, button):hover { text-decoration: underline; }
+.auth-hint { margin: 10px 0 0; color: var(--vis-text-muted); font-size: 13px; line-height: 1.5; }
+
+.gc-legal-text a { color: var(--vis-brand); }
+.gc-legal-text a:hover { color: var(--vis-brand-hover); }
+.gc-legal-text a:focus-visible { outline: 2px solid var(--vis-focus-ring); outline-offset: 2px; }

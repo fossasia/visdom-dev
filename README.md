@@ -104,7 +104,9 @@ More on running it:
 | [deploy/CLEANUP.md](deploy/CLEANUP.md) | the weekly Docker build cleanup |
 | [deploy/MONITORING.md](deploy/MONITORING.md) | health checks and what to do when one fails |
 
-Optional settings in `.env`: `SMTP_*` and `MAIL_FROM` for sending email (without them nothing is sent: invites are only logged, and the forgot-password form says email is unavailable), `SUPPORT_CONTACT` for the contact button, and the `RETENTION_*` settings described in `.env.docker.example`.
+Set `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM` and any required relay credentials in `.env` to enable password resets, invitation emails and notifications. Keep credentials out of Git. Without a relay, invitees can still accept invitations in the dashboard and the recovery page explains that reset emails are unavailable. Set `SUPPORT_CONTACT` to an email address or HTTPS URL to show a support link on the recovery and billing pages. Leave it empty to hide the link. See `.env.docker.example` for retention settings.
+
+The **Forgot password?** link on the shared sign-in page opens `/forgot-password`. The response is the same for known and unknown addresses. For an active account, the gateway sends a one-time link to `/reset-password` on `FRONTEND_URL`. Links expire after one hour. A successful reset ends existing sessions and invalidates outstanding links. The user then signs in with the new password.
 
 ### The staff console
 
