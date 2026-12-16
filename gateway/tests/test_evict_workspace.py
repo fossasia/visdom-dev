@@ -57,7 +57,7 @@ def test_an_answer_without_a_usable_count_counts_as_nothing(instances, answer):
     assert activity.evict_workspace("team-a") == 1
 
 
-@pytest.mark.parametrize("closed", [float("inf"), float("-inf"), float("nan"), 1.5, -0.5, -2, "-1"])
+@pytest.mark.parametrize("closed", [float("inf"), float("-inf"), float("nan"), 1.5, -0.5, -2, "-1", True])
 def test_a_count_that_is_not_a_whole_number_of_sockets_counts_as_nothing(instances, closed):
     instances({"visdom-1:8097": {"closed": closed}, "visdom-2:8097": {"closed": 2}})
 
@@ -207,6 +207,13 @@ def test_admin_call_reads_an_empty_answer_as_an_empty_one(monkeypatch, admin_key
 
 def test_admin_call_gives_none_when_the_answer_is_cut_short(monkeypatch, admin_key):
     monkeypatch.setattr(activity.urllib.request, "urlopen", lambda request, timeout, context: _CutShort())
+
+    assert activity.admin_call("visdom-1:8097", activity.EVICT_PATH, b"{}", timeout=1.0) is None
+
+
+def test_admin_call_gives_none_for_an_answer_nested_too_deeply(monkeypatch, admin_key):
+    """json.loads raises RecursionError here, which is not a ValueError."""
+    _answering(monkeypatch, b"[" * 100_000 + b"]" * 100_000)
 
     assert activity.admin_call("visdom-1:8097", activity.EVICT_PATH, b"{}", timeout=1.0) is None
 
