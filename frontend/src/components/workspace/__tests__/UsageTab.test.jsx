@@ -40,6 +40,12 @@ describe('UsageTab', () => {
     ],
   };
 
+  const expectedPeriod = new Date(sampleUsage.period_start).toLocaleDateString(undefined, {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+
   describe('loading state', () => {
     it('shows loading message while data is being fetched', () => {
       mocks.api.get.mockReturnValue(new Promise(() => {}));
@@ -72,7 +78,7 @@ describe('UsageTab', () => {
       mocks.api.get.mockResolvedValue({ data: sampleUsage });
       render(<UsageTab />);
 
-      expect(await screen.findByText(/November 2026/)).toBeInTheDocument();
+      expect(await screen.findByText(`Usage in ${expectedPeriod}`)).toBeInTheDocument();
       expect(screen.getByText('Active time')).toBeInTheDocument();
       expect(screen.getByText('2h 5m')).toBeInTheDocument();
       expect(screen.getByText('Storage')).toBeInTheDocument();
@@ -104,7 +110,7 @@ describe('UsageTab', () => {
       });
       render(<UsageTab />);
 
-      await screen.findByText(/November 2026/);
+      await screen.findByText(`Usage in ${expectedPeriod}`);
       expect(
         screen.queryByText(/Each workspace can hold up to/)
       ).not.toBeInTheDocument();
@@ -202,7 +208,7 @@ describe('UsageTab', () => {
       });
       render(<UsageTab />);
 
-      await screen.findByText(/November 2026/);
+      await screen.findByText(`Usage in ${expectedPeriod}`);
       expect(screen.getByText('0m')).toBeInTheDocument();
       expect(screen.getByText('0 B')).toBeInTheDocument();
     });
