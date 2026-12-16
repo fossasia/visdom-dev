@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, Key, Plus, Terminal, Trash2, X } from 'lucide-react';
 import { api } from '../../context/AuthContext';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -21,15 +21,27 @@ const KeysTab = ({ workspaces = [], activeWorkspace = null }) => {
   const [newRawKey, setNewRawKey] = useState(null);
   const [newKeyWorkspace, setNewKeyWorkspace] = useState('');
   const [copied, setCopied] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const fetchGenerationRef = useRef(0);
 
   const fetchKeys = useCallback(async (force = false) => {
+    const reqId = ++fetchGenerationRef.current;
+    setLoading(true);
+    setLoadError('');
     try {
       const data = await cachedGet('/keys', () => api.get('/keys').then((res) => res.data), { force });
+      if (reqId !== fetchGenerationRef.current) return;
       setKeys(data);
     } catch (err) {
-      console.error('Error fetching API keys', err);
+      if (reqId !== fetchGenerationRef.current) return;
+      setLoadError(parseApiError(err, 'Failed to load API keys.'));
+    } finally {
+      if (reqId === fetchGenerationRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -313,8 +325,19 @@ fetchKeys();
           </span>
         </div>
 
-        {keys.length === 0 ? (
-          <div className="gc-empty">No API keys generated yet.</div>
+        {loadError && (
+          <div className="gc-form-error gc-flex-row-center" role="alert">
+            <span>{loadError}</span>
+            <button className="gc-btn" onClick={() => fetchKeys(true)} type="button">
+              Retry
+            </button>
+          </div>
+        )}
+
+        {loading && keys.length === 0 ? (
+          <div className="gc-empty">Loading API keys...</div>
+        ) : keys.length === 0 ? (
+          !loadError && <div className="gc-empty">No API keys generated yet.</div>
         ) : (
           <div>
             {keys.map((key) => {

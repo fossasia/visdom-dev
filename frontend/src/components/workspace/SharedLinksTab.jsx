@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Link2, Lock, Trash2 } from 'lucide-react';
 import { api } from '../../context/AuthContext';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -13,62 +13,119 @@ const shareUrl = (linkId) => `${window.location.origin}/share/${linkId}`;
 const SharedLinksTab = ({ workspaceId, isAdmin }) => {
   const confirm = useConfirm();
   const toast = useToast();
-  const [links, setLinks] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [linksState, setLinksState] = useState({ workspaceId, items: [] });
+  const [fetchState, setFetchState] = useState({ workspaceId, loading: true, error: '' });
   const [role, setRole] = useState('member');
   const [expiryPreset, setExpiryPreset] = useState('none');
   const [customExpiresAt, setCustomExpiresAt] = useState('');
   const [password, setPassword] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
-  const [copiedId, setCopiedId] = useState(null);
+  const [submittingWorkspaceId, setSubmittingWorkspaceId] = useState(null);
+  const [createErrorState, setCreateErrorState] = useState({ workspaceId, message: '' });
+  const [copiedState, setCopiedState] = useState({ workspaceId, id: null });
+  const fetchGenerationRef = useRef(0);
+  const activeWorkspaceIdRef = useRef(workspaceId);
+  const inFlightFetchRef = useRef(null);
+  const pendingOpsRef = useRef([]);
 
-  const fetchLinks = useCallback(async () => {
-    const key = `/workspaces/${workspaceId}/share`;
-    setLoading(true);
+  const links = linksState.workspaceId === workspaceId ? linksState.items : [];
+  const loading = fetchState.workspaceId === workspaceId ? fetchState.loading : true;
+  const loadError = fetchState.workspaceId === workspaceId ? fetchState.error : '';
+  const submitting = submittingWorkspaceId === workspaceId;
+  const error = createErrorState.workspaceId === workspaceId ? createErrorState.message : '';
+  const copiedId = copiedState.workspaceId === workspaceId ? copiedState.id : null;
+
+  const applyMutation = (targetWorkspaceId, updater) => {
+    if (targetWorkspaceId !== activeWorkspaceIdRef.current) return false;
+    if (inFlightFetchRef.current !== null) {
+      pendingOpsRef.current.push(updater);
+    }
+    setLinksState((prev) => ({
+      workspaceId: targetWorkspaceId,
+      items: updater(prev.workspaceId === targetWorkspaceId ? prev.items : []),
+    }));
+    return true;
+  };
+
+  const fetchLinks = useCallback(async (force = false) => {
+    const targetWorkspaceId = workspaceId;
+    const reqId = ++fetchGenerationRef.current;
+    const opStartIndex = pendingOpsRef.current.length;
+    inFlightFetchRef.current = reqId;
+    const key = `/workspaces/${targetWorkspaceId}/share`;
+    setFetchState({ workspaceId: targetWorkspaceId, loading: true, error: '' });
     try {
-      const data = await cachedGet(key, () => api.get(key).then((res) => res.data));
-      setLinks(data);
+      const data = await cachedGet(key, () => api.get(key).then((res) => res.data), { force });
+      if (reqId !== fetchGenerationRef.current || targetWorkspaceId !== activeWorkspaceIdRef.current) return;
+      const ops = pendingOpsRef.current.slice(opStartIndex);
+      const reconciled = ops.reduce((acc, op) => op(acc), data);
+      if (ops.length > 0) {
+        invalidate(key);
+      }
+      setLinksState({ workspaceId: targetWorkspaceId, items: reconciled });
     } catch (err) {
-      console.error('Error fetching shared links', err);
+      if (reqId !== fetchGenerationRef.current || targetWorkspaceId !== activeWorkspaceIdRef.current) return;
+      setFetchState((prev) => ({
+        ...prev,
+        workspaceId: targetWorkspaceId,
+        error: parseApiError(err, 'Failed to load shared links.'),
+      }));
     } finally {
-      setLoading(false);
+      if (reqId === fetchGenerationRef.current && targetWorkspaceId === activeWorkspaceIdRef.current) {
+        inFlightFetchRef.current = null;
+        pendingOpsRef.current = [];
+        setFetchState((prev) => ({ ...prev, workspaceId: targetWorkspaceId, loading: false }));
+      }
     }
   }, [workspaceId]);
 
   useEffect(() => {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-fetchLinks();
-  }, [fetchLinks]);
+    activeWorkspaceIdRef.current = workspaceId;
+    pendingOpsRef.current = [];
+    inFlightFetchRef.current = null;
+    setCreateErrorState({ workspaceId, message: '' });
+    setCopiedState({ workspaceId, id: null });
+    fetchLinks();
+  }, [fetchLinks, workspaceId]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
-    setSubmitting(true);
-    setError('');
+    const targetWorkspaceId = workspaceId;
+    setSubmittingWorkspaceId(targetWorkspaceId);
+    setCreateErrorState({ workspaceId: targetWorkspaceId, message: '' });
     try {
-      const response = await api.post(`/workspaces/${workspaceId}/share`, {
+      const response = await api.post(`/workspaces/${targetWorkspaceId}/share`, {
         role,
         expires_at: resolveExpiresAt(expiryPreset, customExpiresAt),
         password: password.trim() || null,
         invite_email: inviteEmail.trim() || null,
       });
-      invalidate(`/workspaces/${workspaceId}/share`);
-      setLinks((prev) => [...prev, response.data]);
-      setRole('member');
-      setExpiryPreset('none');
-      setCustomExpiresAt('');
-      setPassword('');
-      setInviteEmail('');
+      invalidate(`/workspaces/${targetWorkspaceId}/share`);
+      const updated = applyMutation(targetWorkspaceId, (prev) =>
+        prev.some((l) => l.id === response.data.id) ? prev : [...prev, response.data]
+      );
+      if (updated) {
+        setRole('member');
+        setExpiryPreset('none');
+        setCustomExpiresAt('');
+        setPassword('');
+        setInviteEmail('');
+      }
       toast.success('Share link generated.');
-    } catch (err) {  
-      setError(parseApiError(err, 'Failed to generate share link.'));
+    } catch (err) {
+      if (activeWorkspaceIdRef.current === targetWorkspaceId) {
+        setCreateErrorState({
+          workspaceId: targetWorkspaceId,
+          message: parseApiError(err, 'Failed to generate share link.'),
+        });
+      }
     } finally {
-      setSubmitting(false);
+      setSubmittingWorkspaceId((prev) => (prev === targetWorkspaceId ? null : prev));
     }
   };
 
   const handleRevoke = async (linkId) => {
+    const targetWorkspaceId = workspaceId;
     const ok = await confirm({
       title: 'Revoke share link',
       message: 'Revoke this share link? Anyone using it will lose access.',
@@ -78,8 +135,8 @@ fetchLinks();
     if (!ok) return;
     try {
       await api.delete(`/workspaces/share/${linkId}`);
-      invalidate(`/workspaces/${workspaceId}/share`);
-      setLinks((prev) => prev.filter((l) => l.id !== linkId));
+      invalidate(`/workspaces/${targetWorkspaceId}/share`);
+      applyMutation(targetWorkspaceId, (prev) => prev.filter((l) => l.id !== linkId));
       toast.success('Share link revoked.');
     } catch (err) { // eslint-disable-line no-unused-vars
       toast.error('Failed to revoke share link.');
@@ -87,10 +144,19 @@ fetchLinks();
   };
 
   const handleCopy = async (link) => {
+    const targetWorkspaceId = workspaceId;
     const ok = await copyToClipboard(shareUrl(link.id));
     if (ok) {
-      setCopiedId(link.id);
-      setTimeout(() => setCopiedId(null), 2000);
+      if (activeWorkspaceIdRef.current === targetWorkspaceId) {
+        setCopiedState({ workspaceId: targetWorkspaceId, id: link.id });
+        setTimeout(() => {
+          setCopiedState((prev) =>
+            prev.workspaceId === targetWorkspaceId && prev.id === link.id
+              ? { workspaceId: null, id: null }
+              : prev
+          );
+        }, 2000);
+      }
       toast.success('Share link copied to clipboard.');
     } else {
       toast.error('Could not copy automatically — copy the link manually.');
@@ -180,10 +246,19 @@ fetchLinks();
 
       {error && <div className="gc-form-error">{error}</div>}
 
-      {loading ? (
+      {loadError && (
+        <div className="gc-form-error gc-flex-row-center" role="alert">
+          <span>{loadError}</span>
+          <button className="gc-btn" onClick={() => fetchLinks(true)} type="button">
+            Retry
+          </button>
+        </div>
+      )}
+
+      {loading && links.length === 0 ? (
         <div className="gc-empty">Loading shared links...</div>
       ) : links.length === 0 ? (
-        <div className="gc-empty">No active share links for this workspace.</div>
+        !loadError && <div className="gc-empty">No active share links for this workspace.</div>
       ) : (
         <div>
           {links.map((link) => (

@@ -518,4 +518,337 @@ describe('MembersTab', () => {
         expect(mockDelete).not.toHaveBeenCalled();
         expect(screen.getByText('member@example.com')).toBeInTheDocument();
     });
+
+    it('shows an inline error with retry instead of the empty state when initial fetch fails', async () => {
+        const user = userEvent.setup();
+        mockGet.mockRejectedValueOnce({ response: { data: { detail: 'Forbidden' } } });
+        mockGet.mockResolvedValueOnce({ data: members });
+
+        render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('Forbidden');
+        expect(screen.queryByText('No members in this workspace yet.')).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+        expect(await screen.findByText('member@example.com')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('ignores a stale workspace fetch failure after switching workspaces', async () => {
+        let rejectFirstWorkspace;
+        mockGet.mockImplementationOnce(() => new Promise((_, rej) => { rejectFirstWorkspace = rej; }));
+        mockGet.mockResolvedValueOnce({ data: members });
+
+        const { rerender } = render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        rerender(
+            <MembersTab
+                workspaceId="workspace-2"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByText('member@example.com')).toBeInTheDocument();
+
+        rejectFirstWorkspace({ response: { data: { detail: 'Workspace 1 failed' } } });
+        await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+        expect(screen.getByText('member@example.com')).toBeInTheDocument();
+    });
+
+    it('shows newly invited members even if initial load failed and ignores stale retry response', async () => {
+        const user = userEvent.setup();
+        let resolveRetry;
+        mockGet.mockRejectedValueOnce({ response: { data: { detail: 'Initial load failed' } } });
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveRetry = res; }));
+
+        render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Initial load failed');
+
+        await user.click(screen.getByRole('button', { name: 'Retry' }));
+        await user.click(screen.getByRole('button', { name: 'Invite' }));
+        await user.click(screen.getByRole('button', { name: 'Simulate invitation' }));
+
+        expect(await screen.findByText('new@example.com')).toBeInTheDocument();
+
+        resolveRetry({ data: [] });
+        await waitFor(() => expect(screen.getByText('new@example.com')).toBeInTheDocument());
+    });
+
+    it('reconciles in-flight initial GET results with an earlier invitation and clears loading', async () => {
+        const user = userEvent.setup();
+        let resolveInitial;
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveInitial = res; }));
+
+        render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        await user.click(screen.getByRole('button', { name: 'Invite' }));
+        await user.click(screen.getByRole('button', { name: 'Simulate invitation' }));
+        expect(await screen.findByText('new@example.com')).toBeInTheDocument();
+
+        resolveInitial({ data: [members[0]] });
+
+        expect(await screen.findByText(/owner@example\.com/)).toBeInTheDocument();
+        expect(screen.getByText('new@example.com')).toBeInTheDocument();
+        expect(screen.queryByText('Loading members...')).not.toBeInTheDocument();
+    });
+
+    it('hides previous workspace members when switching workspaces and ignores cross-workspace mutation completion', async () => {
+        const user = userEvent.setup();
+        let resolveRoleUpdate;
+        let resolveWorkspace2;
+        mockGet.mockResolvedValueOnce({ data: members });
+        mockPut.mockImplementationOnce(() => new Promise((res) => { resolveRoleUpdate = res; }));
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveWorkspace2 = res; }));
+
+        const { rerender } = render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByText('member@example.com')).toBeInTheDocument();
+
+        const roleSelect = screen.getByRole('combobox');
+        await user.selectOptions(roleSelect, 'viewer');
+
+        rerender(
+            <MembersTab
+                workspaceId="workspace-2"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(screen.getByText('Loading members...')).toBeInTheDocument();
+        expect(screen.queryByText('member@example.com')).not.toBeInTheDocument();
+
+        resolveRoleUpdate({ data: { ...members[1], role: 'viewer' } });
+        await waitFor(() => expect(mockInvalidate).toHaveBeenCalledWith('/workspaces/workspace-1/members'));
+        expect(screen.queryByText('member@example.com')).not.toBeInTheDocument();
+
+        resolveWorkspace2({ data: [{ user_id: 'user-9', email: 'ws2@example.com', role: 'admin', status: 'active' }] });
+        expect(await screen.findByText('ws2@example.com')).toBeInTheDocument();
+        expect(screen.queryByText('Loading members...')).not.toBeInTheDocument();
+    });
+
+    it('hides previous workspace members when switching to a workspace whose fetch fails', async () => {
+        const user = userEvent.setup();
+        mockGet.mockResolvedValueOnce({ data: members });
+        mockGet.mockRejectedValueOnce({ response: { data: { detail: 'Workspace 2 failed' } } });
+        mockGet.mockResolvedValueOnce({
+            data: [{ user_id: 'user-9', email: 'ws2@example.com', role: 'admin', status: 'active' }],
+        });
+
+        const { rerender } = render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByText('member@example.com')).toBeInTheDocument();
+
+        rerender(
+            <MembersTab
+                workspaceId="workspace-2"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('Workspace 2 failed');
+        expect(screen.queryByText('member@example.com')).not.toBeInTheDocument();
+        expect(screen.queryByText(/owner@example\.com/)).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Retry' }));
+        expect(await screen.findByText('ws2@example.com')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('ignores an older request failing after a newer refresh succeeds for the same workspace', async () => {
+        let rejectFirstFetch;
+        let resolveSecondFetch;
+        mockGet.mockImplementationOnce(() => new Promise((_, rej) => { rejectFirstFetch = rej; }));
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveSecondFetch = res; }));
+        mockGet.mockResolvedValueOnce({
+            data: [{ user_id: 'user-10', email: 'refreshed@example.com', role: 'member', status: 'active' }],
+        });
+
+        const { rerender } = render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        rerender(
+            <MembersTab
+                workspaceId="workspace-2"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        rerender(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByText('refreshed@example.com')).toBeInTheDocument();
+
+        rejectFirstFetch({ response: { data: { detail: 'Stale workspace-1 error' } } });
+        resolveSecondFetch({
+            data: [{ user_id: 'user-20', email: 'stale-ws2@example.com', role: 'member', status: 'active' }],
+        });
+
+        await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+        expect(screen.getByText('refreshed@example.com')).toBeInTheDocument();
+        expect(screen.queryByText('stale-ws2@example.com')).not.toBeInTheDocument();
+    });
+
+    it('keeps workspace B unaffected when an ownership transfer from workspace A completes after switching', async () => {
+        const user = userEvent.setup();
+        const mockOnOwnerChanged = vi.fn();
+        let resolveOwnerTransfer;
+        let resolveWorkspace2;
+        mockGet.mockResolvedValueOnce({ data: members });
+        mockPost.mockImplementationOnce(() => new Promise((res) => { resolveOwnerTransfer = res; }));
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveWorkspace2 = res; }));
+
+        const { rerender } = render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+                onOwnerChanged={mockOnOwnerChanged}
+            />,
+        );
+
+        await screen.findByText('member@example.com');
+        await user.click(screen.getByTitle('Make owner'));
+        await waitFor(() => expect(mockPost).toHaveBeenCalledWith('/workspaces/workspace-1/owner', { user_id: 'user-2' }));
+
+        rerender(
+            <MembersTab
+                workspaceId="workspace-2"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+                onOwnerChanged={mockOnOwnerChanged}
+            />,
+        );
+
+        expect(screen.getByText('Loading members...')).toBeInTheDocument();
+
+        resolveOwnerTransfer({ data: { owner_id: 'user-2' } });
+        await waitFor(() => expect(mockInvalidate).toHaveBeenCalledWith('/workspaces/workspace-1/members'));
+        expect(mockOnOwnerChanged).not.toHaveBeenCalled();
+        expect(screen.queryByText('member@example.com')).not.toBeInTheDocument();
+        expect(screen.getByText('Loading members...')).toBeInTheDocument();
+
+        resolveWorkspace2({ data: [{ user_id: 'user-9', email: 'ws2@example.com', role: 'admin', status: 'active' }] });
+        expect(await screen.findByText('ws2@example.com')).toBeInTheDocument();
+        expect(screen.queryByText('Loading members...')).not.toBeInTheDocument();
+    });
+
+    it('closes the invite modal on workspace switch and preserves existing rows during same-workspace retry', async () => {
+        const user = userEvent.setup();
+        let resolveRetry;
+        mockGet.mockRejectedValueOnce({ response: { data: { detail: 'Initial load failed' } } });
+        mockGet.mockImplementationOnce(() => new Promise((res) => { resolveRetry = res; }));
+        mockGet.mockResolvedValueOnce({ data: [] });
+
+        const { rerender } = render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Initial load failed');
+
+        await user.click(screen.getByRole('button', { name: 'Invite' }));
+        expect(screen.getByText('Mock Invite Modal')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Simulate invitation' }));
+        expect(await screen.findByText('new@example.com')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Retry' }));
+        expect(screen.getByText('new@example.com')).toBeInTheDocument();
+        expect(screen.queryByText('Loading members...')).not.toBeInTheDocument();
+
+        resolveRetry({
+            data: [
+                members[0],
+                { user_id: 'new-user', email: 'new@example.com', role: 'member', status: 'active' },
+            ],
+        });
+        expect(await screen.findByText(/owner@example\.com/)).toBeInTheDocument();
+        expect(screen.getByText('new@example.com')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Invite' }));
+        expect(screen.getByText('Mock Invite Modal')).toBeInTheDocument();
+
+        rerender(
+            <MembersTab
+                workspaceId="workspace-2"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(screen.queryByText('Mock Invite Modal')).not.toBeInTheDocument();
+        expect(await screen.findByText('No members in this workspace yet.')).toBeInTheDocument();
+    });
 });
