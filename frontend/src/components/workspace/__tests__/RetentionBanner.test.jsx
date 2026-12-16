@@ -39,11 +39,11 @@ describe('RetentionBanner', () => {
     });
 
     it('returns null when notice state is not expiring soon (forever or not_enforced)', () => {
-      const foreverNotice = { state: 'forever', expiring: [] };
+      const foreverNotice = { state: 'forever', expiring: ['train-run-1'] };
       const { container: containerForever } = render(<RetentionBanner workspace={sampleWorkspace} notice={foreverNotice} />);
       expect(containerForever.firstChild).toBeNull();
 
-      const notEnforcedNotice = { state: 'not_enforced', expiring: [] };
+      const notEnforcedNotice = { state: 'not_enforced', expiring: ['train-run-1', 'eval-run-2'] };
       const { container: containerNotEnforced } = render(
         <RetentionBanner workspace={sampleWorkspace} notice={notEnforcedNotice} />
       );
