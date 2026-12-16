@@ -14,3 +14,4 @@ Each folder contains a `SKILL.md` with a name, a trigger and the steps for that 
 | [plan-limits](plan-limits/SKILL.md) | Change a quota, its stored value and where it is enforced. |
 | [pr-review](pr-review/SKILL.md) | Review a contributor's change across the affected layers. |
 | [staff-console-view](staff-console-view/SKILL.md) | Add a staff view with permission checks and audit coverage. |
+| [ui-tokens](ui-tokens/SKILL.md) | Use the [design system](../../DESIGN.md) and check changes on both consoles. |

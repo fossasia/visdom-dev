@@ -12,7 +12,7 @@
     font-weight: 600;
     letter-spacing: .06em;
     text-transform: uppercase;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
     margin: 0 0 12px;
   }
 
@@ -24,10 +24,10 @@
   }
 
   .ap-usage-tile {
-    background: var(--ap-surface);
-    border: 1px solid var(--ap-hairline);
-    border-radius: var(--ap-radius);
-    box-shadow: var(--ap-shadow);
+    background: var(--vis-bg-surface);
+    border: 1px solid var(--vis-border);
+    border-radius: var(--vis-radius-3);
+    box-shadow: var(--vis-shadow-1);
     padding: 20px 22px;
   }
 
@@ -41,13 +41,13 @@
   .ap-usage-label {
     margin-top: 4px;
     font-size: 13px;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
   }
 
   .ap-usage-bar {
     height: 6px;
-    border-radius: 3px;
-    background: var(--ap-hairline);
+    border-radius: var(--vis-radius-1);
+    background: var(--vis-border);
     margin-top: 12px;
     overflow: hidden;
   }
@@ -55,15 +55,15 @@
   .ap-usage-bar > span {
     display: block;
     height: 100%;
-    background: var(--ap-blue);
+    background: var(--vis-accent);
   }
 
   .ap-usage-tile.is-high .ap-usage-bar > span {
-    background: #d64545;
+    background: var(--vis-danger-text);
   }
 
   .ap-usage-tile.is-high .ap-usage-value {
-    color: #b42318;
+    color: var(--vis-danger-text);
   }
 
   .ap-usage-table td.num,

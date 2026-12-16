@@ -8,7 +8,7 @@ import { apiErrorText } from '../utils/authLinks';
 import { supportHref } from '../utils/supportContact';
 import usePageTitle from '../hooks/usePageTitle';
 
-const MESSAGE = { fontSize: '13px', lineHeight: 1.5, color: 'var(--text-secondary)', margin: 0 };
+const MESSAGE = { fontSize: '13px', lineHeight: 1.5, color: 'var(--vis-text-muted)', margin: 0 };
 
 const ForgotPassword = () => {
   usePageTitle('Forgot password');

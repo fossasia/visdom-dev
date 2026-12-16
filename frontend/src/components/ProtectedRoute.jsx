@@ -14,18 +14,18 @@ export const ProtectedRoute = ({ children, signedOut }) => {
         justifyContent: 'center',
         alignItems: 'center',
         height: '100vh',
-        background: '#f0f2f5',
-        color: 'var(--text-primary)'
+        background: 'var(--vis-bg-canvas)',
+        color: 'var(--vis-text)'
       }}>
         <div style={{
           width: '40px',
           height: '40px',
-          border: '4px solid var(--panel-border)',
-          borderTopColor: 'var(--visdom-bg)',
-          borderRadius: '50%',
+          border: '4px solid var(--vis-border-strong)',
+          borderTopColor: 'var(--vis-accent)',
+          borderRadius: 'var(--vis-radius-round)',
           animation: 'spin 1s linear infinite'
         }} />
-        <p style={{ marginTop: '16px', fontSize: '14px', letterSpacing: '0.5px', color: 'var(--text-secondary)' }}>Checking Session...</p>
+        <p style={{ marginTop: '16px', fontSize: '14px', letterSpacing: '0.5px', color: 'var(--vis-text-muted)' }}>Checking Session...</p>
         <style>{`
           @keyframes spin {
             0% { transform: rotate(0deg); }

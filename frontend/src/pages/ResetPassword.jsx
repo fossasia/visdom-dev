@@ -47,7 +47,7 @@ const ResetPassword = () => {
   if (!token || refused) {
     return (
       <AuthShell subtitle="Reset your password">
-        <p style={{ fontSize: '13px', lineHeight: 1.5, color: 'var(--text-secondary)', margin: 0 }}>
+        <p style={{ fontSize: '13px', lineHeight: 1.5, color: 'var(--vis-text-muted)', margin: 0 }}>
           This reset link is invalid or has expired. Links work once, for an hour after they are sent.
         </p>
         <AuthNote>

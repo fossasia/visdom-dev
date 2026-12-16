@@ -20,16 +20,16 @@
   .ap-switch-state {
     font-size: 15px;
     font-weight: 600;
-    color: var(--ap-ink);
+    color: var(--vis-text);
   }
 
   .ap-switch-state.is-on {
-    color: #8a5a00;
+    background-color: var(--vis-warning-subtle);
   }
 
   .ap-switch-note {
     font-size: 13px;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
     margin-top: 4px;
   }
 
@@ -39,7 +39,7 @@
     align-items: flex-end;
     gap: 12px;
     padding: 18px;
-    border-bottom: 1px solid var(--ap-hairline);
+    border-bottom: 1px solid var(--vis-border);
   }
 
   .ap-bypass-add label {
@@ -47,17 +47,17 @@
     flex-direction: column;
     gap: 6px;
     font-size: 13px;
-    color: var(--ap-ink-soft);
+    color: var(--vis-text-muted);
   }
 
   .ap-bypass-add input {
     min-width: 280px;
     padding: 7px 10px;
-    border: 1px solid var(--ap-hairline);
-    border-radius: var(--ap-radius-sm);
+    border: 1px solid var(--vis-border);
+    border-radius: var(--vis-radius-2);
     font-size: 14px;
-    background: var(--ap-surface);
-    color: var(--ap-ink);
+    background: var(--vis-bg-surface);
+    color: var(--vis-text);
   }
 
   .ap-bypass-section {

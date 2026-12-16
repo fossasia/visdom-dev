@@ -1,18 +1,18 @@
 .counter {
   font-size: 16px;
   padding: 5px 10px;
-  border-radius: 5px;
-  color: var(--accent);
-  background: var(--accent-bg);
-  border: 2px solid transparent;
+  border-radius: var(--vis-radius-2);
+  color: var(--vis-accent);
+  background: var(--vis-accent-subtle);
+  border: 2px solid var(--vis-clear);
   transition: border-color 0.3s;
   margin-bottom: 24px;
 
   &:hover {
-    border-color: var(--accent-border);
+    border-color: var(--vis-accent-border);
   }
   &:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--vis-focus-ring);
     outline-offset: 2px;
   }
 }
@@ -72,7 +72,7 @@
 
 #next-steps {
   display: flex;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--vis-border);
   text-align: left;
 
   & > div {
@@ -96,11 +96,11 @@
 }
 
 #docs {
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--vis-border);
 
   @media (max-width: 1024px) {
     border-right: none;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--vis-border);
   }
 }
 
@@ -116,10 +116,10 @@
   }
 
   a {
-    color: var(--text-h);
+    color: var(--vis-text);
     font-size: 16px;
-    border-radius: 6px;
-    background: var(--social-bg);
+    border-radius: var(--vis-radius-2);
+    background: var(--vis-bg-subtle);
     display: flex;
     padding: 6px 12px;
     align-items: center;
@@ -128,7 +128,7 @@
     transition: box-shadow 0.3s;
 
     &:hover {
-      box-shadow: var(--shadow);
+      box-shadow: var(--vis-shadow-1);
     }
     .button-icon {
       height: 18px;
@@ -155,7 +155,7 @@
 
 #spacer {
   height: 88px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--vis-border);
   @media (max-width: 1024px) {
     height: 48px;
   }
@@ -170,15 +170,15 @@
     content: '';
     position: absolute;
     top: -4.5px;
-    border: 5px solid transparent;
+    border: 5px solid var(--vis-clear);
   }
 
   &::before {
     left: 0;
-    border-left-color: var(--border);
+    border-left-color: var(--vis-border);
   }
   &::after {
     right: 0;
-    border-right-color: var(--border);
+    border-right-color: var(--vis-border);
   }
 }

@@ -1,0 +1,4 @@
+{% extends "sqladmin/layout.html" %}
+{% block console_styles %}{% endblock %}
+{# Standalone pages keep SQLAdmin's base body and inherit the shared theme. #}
+{% block body %}{{ super.super() }}{% endblock %}
