@@ -71,6 +71,43 @@ def test_daily_invite_limit_is_enforced(client, make_user, db_session):
     assert "24 hours" in refused.json()["detail"]
 
 
+def test_shared_link_invite_email_counts_toward_daily_limit(client, make_user, db_session):
+    owner = make_user(tier="pro")
+    workspace = _workspace(client, owner)
+    ws_id = uuid.UUID(workspace["id"])
+    _seed_invites(db_session, ws_id, DAILY_INVITE_LIMIT - 1)
+
+    sent = client.post(
+        f"{WORKSPACES}/{workspace['id']}/share",
+        json={"invite_email": "share-invite@rate-limit-test.example"},
+        headers=owner["headers"],
+    )
+    assert sent.status_code == 201, sent.text
+    assert invites_sent_last_24h(db_session, ws_id) == DAILY_INVITE_LIMIT
+
+    refused = client.post(
+        f"{WORKSPACES}/{workspace['id']}/share",
+        json={"invite_email": "another-share-invite@rate-limit-test.example"},
+        headers=owner["headers"],
+    )
+    assert refused.status_code == 429, refused.text
+
+
+def test_unaddressed_shared_link_is_not_limited_by_daily_invite_cap(client, make_user, db_session):
+    owner = make_user(tier="pro")
+    workspace = _workspace(client, owner)
+    ws_id = uuid.UUID(workspace["id"])
+    _seed_invites(db_session, ws_id, DAILY_INVITE_LIMIT)
+
+    link = client.post(
+        f"{WORKSPACES}/{workspace['id']}/share",
+        json={},
+        headers=owner["headers"],
+    )
+    assert link.status_code == 201, link.text
+    assert invites_sent_last_24h(db_session, ws_id) == DAILY_INVITE_LIMIT
+
+
 def test_daily_limit_resets_after_24_hours(client, make_user, db_session):
     owner = make_user(tier="pro")
     workspace = _workspace(client, owner)
