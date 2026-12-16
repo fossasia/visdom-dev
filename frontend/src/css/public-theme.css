@@ -1,0 +1,25 @@
+/* Copyright 2017-present, The Visdom Authors */
+
+:where(.site-layout, .st-page) {
+  --pub-blue: var(--vis-brand);
+  --pub-blue-deep: var(--vis-brand-hover);
+  --pub-green: var(--vis-success-text);
+  --pub-cyan: var(--vis-toast-info);
+  --pub-teal: var(--vis-accent);
+  --pub-raspberry: var(--vis-warning);
+  --pub-red: var(--vis-danger-text);
+  --pub-ink: var(--vis-text);
+  --pub-muted: var(--vis-text-muted);
+  --pub-night: var(--vis-bg-dark);
+  --pub-dark-teal: var(--vis-bg-dark-raised);
+  --pub-paper: var(--vis-bg-canvas);
+  --pub-white: var(--vis-bg-surface);
+  --pub-mint: var(--vis-success-subtle);
+  --pub-ice: var(--vis-accent-subtle);
+  --pub-red-tint: var(--vis-danger-subtle);
+  --pub-rule: var(--vis-border);
+  --pub-control-border: var(--vis-text-muted);
+  --pub-light-ink: var(--vis-text-on-dark-muted);
+  --pub-light-muted: var(--vis-border-strong);
+  --pub-font: var(--vis-font-ui);
+}
