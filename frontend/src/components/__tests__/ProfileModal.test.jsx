@@ -184,6 +184,64 @@ describe('ProfileModal', () => {
       expect(screen.queryByText('Could not check availability.')).not.toBeInTheDocument();
     });
 
+    it('aborts in-flight check and resets checking state on early return or unmount', async () => {
+      vi.useFakeTimers();
+      let capturedSignal;
+      mocks.api.get.mockImplementation((_url, { signal }) => {
+        capturedSignal = signal;
+        return new Promise(() => {});
+      });
+
+      const { unmount } = render(<ProfileModal onClose={vi.fn()} />);
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice_new' } });
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      expect(capturedSignal.aborted).toBe(false);
+
+      // Revert to unchanged username during in-flight check
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice' } });
+      expect(capturedSignal.aborted).toBe(true);
+      expect(screen.queryByText('Checking availability...')).not.toBeInTheDocument();
+
+      // Start another in-flight check, then unmount
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice_next' } });
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      expect(capturedSignal.aborted).toBe(false);
+
+      unmount();
+      expect(capturedSignal.aborted).toBe(true);
+    });
+
+    it('ignores stale response on A -> B -> A edits during debounce window', async () => {
+      vi.useFakeTimers();
+      let resolveFirst;
+      mocks.api.get
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+        .mockResolvedValueOnce({ data: { available: false } });
+
+      render(<ProfileModal onClose={vi.fn()} />);
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice_new' } });
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      expect(mocks.api.get).toHaveBeenCalledTimes(1);
+
+      // Quickly edit A -> B -> A within debounce window
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice_new1' } });
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice_new' } });
+
+      // Stale first request resolves while new debounce is still pending
+      await act(async () => resolveFirst({ data: { available: true } }));
+
+      expect(screen.getByText('Checking availability...')).toBeInTheDocument();
+      expect(screen.queryByText('Available')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save Username' })).toBeDisabled();
+
+      // Fresh check runs after 400ms and reports Already taken
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      expect(mocks.api.get).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Already taken')).toBeInTheDocument();
+    });
+
     it('disables saving while the username update is pending', async () => {
       const user = userEvent.setup();
       let resolveSave;
@@ -204,6 +262,8 @@ describe('ProfileModal', () => {
 
     it('saves an available username, updates the signed-in user and closes', async () => {
       const user = userEvent.setup();
+      const policy = { has_staff_access: false, password_min_length: 12 };
+      mocks.auth.user = { ...ACCOUNT, ...policy };
       const updated = { ...ACCOUNT, username: 'alice_new' };
       mocks.api.patch.mockResolvedValue({ data: updated });
       const onClose = renderProfile();
@@ -214,7 +274,7 @@ describe('ProfileModal', () => {
 
       await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
       expect(mocks.api.patch).toHaveBeenCalledExactlyOnceWith('/auth/me/username', { username: 'alice_new' });
-      expect(mocks.auth.setUser).toHaveBeenCalledWith(updated);
+      expect(mocks.auth.setUser).toHaveBeenCalledWith({ ...updated, ...policy });
       expect(mocks.toast.success).toHaveBeenCalledWith('Username updated.');
     });
 
@@ -240,7 +300,24 @@ describe('ProfileModal', () => {
 
   describe('password changes', () => {
     it.each([
+      ['staff with console access', { has_staff_access: true, password_min_length: 12 }],
+      ['staff with the console disabled', { has_staff_access: false, password_min_length: 12 }],
+      ['an older staff profile', { has_staff_access: true }],
+    ])('checks the password minimum before saving for %s', async (_, profile) => {
+      const user = userEvent.setup();
+      mocks.auth.user = { ...ACCOUNT, ...profile };
+      renderProfile();
+
+      expect(screen.getByLabelText('New password', { exact: true })).toHaveAttribute('placeholder', 'At least 12 characters');
+      await enterPasswords(user, 'a'.repeat(11));
+      await user.click(screen.getByRole('button', { name: 'Change Password' }));
+      expect(mocks.toast.error).toHaveBeenCalledWith('Password should have at least 12 characters.');
+      expect(mocks.api.post).not.toHaveBeenCalled();
+    });
+
+    it.each([
       ['short', 'short', 'Password should have at least 6 characters.'],
+      ['🌱'.repeat(5), '🌱'.repeat(5), 'Password should have at least 6 characters.'],
       ['new-secret', 'different-secret', 'Passwords do not match.'],
     ])('rejects invalid passwords before contacting the API: %s', async (password, confirmation, message) => {
       const user = userEvent.setup();
@@ -272,17 +349,18 @@ describe('ProfileModal', () => {
 
     it('changes the password, replaces the token and clears the password fields', async () => {
       const user = userEvent.setup();
+      mocks.auth.user = { ...ACCOUNT, password_min_length: 6, has_staff_access: false };
       mocks.api.post.mockResolvedValue({ data: { access_token: 'replacement-token' } });
       const onClose = renderProfile();
 
-      await enterPasswords(user);
+      await enterPasswords(user, 'a'.repeat(6));
       await user.click(screen.getByRole('button', { name: 'Change Password' }));
 
       await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith(
         'Password changed. Other devices have been signed out.'
       ));
       expect(mocks.api.post).toHaveBeenCalledExactlyOnceWith('/auth/change-password', {
-        current_password: 'old-secret', new_password: 'new-secret',
+        current_password: 'old-secret', new_password: 'a'.repeat(6),
       });
       expect(mocks.auth.setAccessToken).toHaveBeenCalledWith('replacement-token');
       expect(screen.getByLabelText('Current password')).toHaveValue('');

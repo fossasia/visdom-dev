@@ -33,6 +33,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from app.database import Base
+from app.security import unusable_password_hash
 
 
 class Plan(Base):
@@ -79,6 +80,8 @@ class User(Base):
     bypass_limits = Column(Boolean, default=False, nullable=False, server_default="false")
     trashed_at = Column(DateTime(timezone=True), nullable=True)
     trashed_by = Column(String, nullable=True)
+    active_before_trash = Column(Boolean, nullable=True)
+    plot_removal_started_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_users_username_lower", func.lower(username), unique=True),
@@ -141,6 +144,11 @@ class Workspace(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow)
     is_active = Column(Boolean, default=True, nullable=False, server_default="true")
     trashed_at = Column(DateTime(timezone=True), nullable=True)
+    # When the last retention email went out, and which environments it, or an
+    # earlier one, named: {env id: ISO time of the first notice naming it}.
+    # Only a named environment that has had the full notice can be removed.
+    retention_warned_at = Column(DateTime(timezone=True), nullable=True)
+    retention_notice = Column(JSON(none_as_null=True), nullable=True)
 
     creator = relationship("User", foreign_keys=[created_by])
     memberships = relationship("Membership", back_populates="workspace", cascade="all, delete-orphan")
@@ -155,6 +163,11 @@ class Membership(Base):
     role = Column(String, default="member")
     starred = Column(Boolean, default=False)
     status = Column(String, nullable=False, default="active", server_default="active")
+    invited_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_memberships_status_invited_at", "status", "invited_at"),
+    )
 
     user = relationship("User", back_populates="memberships")
     workspace = relationship("Workspace", back_populates="memberships")
@@ -168,7 +181,7 @@ class WorkspaceInvite(Base):
     email = Column(String, nullable=False, index=True)
     role = Column(String, default="member")
     invited_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
-    created_at = Column(DateTime(timezone=True), default=utcnow)
+    created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
 
     __table_args__ = (
         UniqueConstraint("workspace_id", "email", name="uq_workspace_invites_workspace_email"),
@@ -211,17 +224,12 @@ class AdminAction(Base):
 
 
 class AdminUser(Base):
-    """A FOSSASIA staff account for the admin panel.
-
-    Deliberately separate from User: admin access never rides on a normal user
-    session, so a compromised user account cannot reach it.
-    """
-
     __tablename__ = "admin_users"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     email = Column(String, unique=True, index=True, nullable=False)
-    password_hash = Column(String, nullable=False)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), unique=True)
+    password_hash = Column(String, nullable=True, default=unusable_password_hash)
     role = Column(String, nullable=False, default="support", server_default="support")
     is_active = Column(Boolean, default=True, nullable=False, server_default="true")
     created_at = Column(DateTime(timezone=True), default=utcnow)
@@ -347,3 +355,8 @@ class PlatformSwitch(Base):
     is_on = Column(Boolean, nullable=False, default=False, server_default="false")
     changed_at = Column(DateTime(timezone=True), nullable=True)
     changed_by = Column(String, nullable=True)
+
+
+# Registers the flush hook that clears retention notice on a plan, bypass or
+# owner change. Imported last because it needs the classes above.
+from app import retention_reset  # noqa: E402,F401

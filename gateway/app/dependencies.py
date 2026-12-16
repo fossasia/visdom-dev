@@ -17,6 +17,7 @@ from typing import Generator
 import jwt
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy import and_, or_, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -119,50 +120,72 @@ def get_current_user(
 
 
 LAST_USED_THROTTLE = datetime.timedelta(seconds=60)
+STALE_KEY_DAYS = 90
 
 
-def _touch_last_used(db: Session, key_record: APIKey) -> None:
-    """Stamps last_used_at, at most once per throttle window."""
-    now = utcnow()
-    previous = key_record.last_used_at
-    if previous is not None:
-        if previous.tzinfo is None:
-            previous = previous.replace(tzinfo=datetime.timezone.utc)
-        if now - previous < LAST_USED_THROTTLE:
-            return
+def _usable_key(hashed_key):
+    """Restrict both the usage write and the grant to a live key and owner."""
+    return and_(
+        APIKey.hashed_key == hashed_key,
+        APIKey.is_active.is_(True),
+        or_(APIKey.expires_at.is_(None), APIKey.expires_at >= utcnow()),
+        APIKey.owner.has(and_(User.is_active.is_(True), User.deletion_requested_at.is_(None))),
+    )
 
-    key_record.last_used_at = now
-    try:
-        db.commit()
-    except SQLAlchemyError:
-        db.rollback()
+
+def _recorded_since(cutoff):
+    """Match a stored use since the cutoff that also covers any outstanding notice."""
+    return and_(
+        APIKey.last_used_at.is_not(None),
+        APIKey.last_used_at >= cutoff,
+        or_(APIKey.owner_notified_at.is_(None), APIKey.last_used_at >= APIKey.owner_notified_at),
+    )
+
+
+def _locked_key_for_grant(db, hashed_key, cutoff):
+    """Hold a shared lock on the verified key until the request closes its database session."""
+    key = (
+        db.query(APIKey)
+        .filter(_usable_key(hashed_key), _recorded_since(cutoff))
+        .with_for_update(read=True, of=APIKey)
+        .populate_existing()
+        .first()
+    )
+    if key is not None and key.expires_at is not None:
+        # Expiry can pass while waiting for another transaction's row lock.
+        expires_at = key.expires_at.replace(tzinfo=key.expires_at.tzinfo or datetime.timezone.utc)
+        if utcnow() > expires_at:
+            return None
+    return key
 
 
 def resolve_active_api_key(db: Session, raw_key: str | None) -> APIKey | None:
-    """Return the APIKey for a raw key if it exists, is active, unexpired, and its
-    owner is active and not waiting to be deleted; otherwise None. Does not raise, so callers that only need a
-    yes/no answer (e.g. the reverse-proxy auth gate) can use it directly."""
+    """Grant access only on current key state, with a durable use that protects an owner notice."""
     if not raw_key:
         return None
     hashed_key = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
-    key_record = (
-        db.query(APIKey)
-        .filter(APIKey.hashed_key == hashed_key, APIKey.is_active.is_(True))
-        .first()
+    now = utcnow()
+    cutoff = now - LAST_USED_THROTTLE
+    key = _locked_key_for_grant(db, hashed_key, cutoff)
+    if key is not None:
+        return key
+
+    # A concurrent revocation or another use can win before this update gets the row.
+    stamp = (
+        update(APIKey)
+        .where(_usable_key(hashed_key), ~_recorded_since(cutoff))
+        .values(last_used_at=now, owner_notified_at=None, revoke_after=None)
+        .execution_options(synchronize_session=False)
     )
-    if not key_record:
-        return None
-    if key_record.expires_at is not None:
-        expires_at = key_record.expires_at
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=datetime.timezone.utc)
-        if utcnow() > expires_at:
-            return None
-    owner = key_record.owner
-    if not owner or not owner.is_active or owner.deletion_requested_at is not None:
-        return None
-    _touch_last_used(db, key_record)
-    return key_record
+    try:
+        if db.execute(stamp).rowcount:
+            db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        # An older durable use can still protect the key. A stale or warned key
+        # needs its stamp to succeed before this request can go through.
+        cutoff = utcnow() - datetime.timedelta(days=STALE_KEY_DAYS)
+    return _locked_key_for_grant(db, hashed_key, cutoff)
 
 
 def get_api_key(

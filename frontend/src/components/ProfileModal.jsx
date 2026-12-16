@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { api, useAuth } from '../context/AuthContext';
 import { useToast } from './toast/useToast';
@@ -10,11 +10,11 @@ import PasswordInput from './PasswordInput';
 import { formatJoined, formatLastSignIn, planName } from '../utils/profileDetails';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,30}$/;
-const MIN_PASSWORD = 6;
 const USERNAME_AVAILABILITY_TIMEOUT_MS = 5000;
 
 const ProfileModal = ({ onClose }) => {
   const { user, setUser, setAccessToken } = useAuth();
+  const minPasswordLength = user?.password_min_length ?? (user?.has_staff_access ? 12 : 6);
   const [username, setUsername] = useState(user?.username || '');
   const [usernameAvailable, setUsernameAvailable] = useState(null);
   const [checkingUsername, setCheckingUsername] = useState(false);
@@ -32,71 +32,84 @@ const ProfileModal = ({ onClose }) => {
   const joined = formatJoined(user?.created_at);
   const lastSignIn = formatLastSignIn(user?.last_login_at);
 
-  const usernameRef = useRef(username);
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef(null);
 
-  const checkUsernameAvailability = async (uname) => {
-    if (!uname || !USERNAME_PATTERN.test(uname) || isUnchanged) return;
-    setCheckingUsername(true);
-    setUsernameCheckError(false);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), USERNAME_AVAILABILITY_TIMEOUT_MS);
-    try {
-      const response = await api.get('/auth/username-availability', { params: { username: uname }, signal: controller.signal });
-      if (usernameRef.current !== uname) return;
-      setUsernameAvailable(response.data.available);
-      setUsernameCheckError(false);
-    } catch (err) { // eslint-disable-line no-unused-vars
-      if (usernameRef.current !== uname) return;
-      setUsernameAvailable(null);
-      setUsernameCheckError(true);
-    } finally {
-      clearTimeout(timer);
-      if (usernameRef.current === uname) {
-        setCheckingUsername(false);
-      }
+  const abortActiveCheck = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
   };
 
-  useEffect(() => {
-    usernameRef.current = username;
-
-    if (isUnchanged || !username) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setUsernameAvailable(null);
-      setUsernameCheckError(false);
-      return;
-    }
-
-    if (!USERNAME_PATTERN.test(username)) {
-      setUsernameAvailable(false);
-      setUsernameCheckError(false);
-      return;
-    }
-
-    setCheckingUsername(true);
-    setUsernameCheckError(false);
-    const timeout = setTimeout(async () => {
+  const checkUsernameAvailability = useCallback(
+    async (uname) => {
+      if (!uname || !USERNAME_PATTERN.test(uname) || uname === user?.username) return;
+      abortActiveCheck();
+      const requestId = ++requestIdRef.current;
       const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setCheckingUsername(true);
+      setUsernameCheckError(false);
       const timer = setTimeout(() => controller.abort(), USERNAME_AVAILABILITY_TIMEOUT_MS);
       try {
-        const response = await api.get('/auth/username-availability', { params: { username }, signal: controller.signal });
-        if (usernameRef.current !== username) return;
+        const response = await api.get('/auth/username-availability', {
+          params: { username: uname },
+          signal: controller.signal,
+        });
+        if (requestIdRef.current !== requestId) return;
         setUsernameAvailable(response.data.available);
         setUsernameCheckError(false);
       } catch (err) { // eslint-disable-line no-unused-vars
-        if (usernameRef.current !== username) return;
+        if (requestIdRef.current !== requestId) return;
         setUsernameAvailable(null);
         setUsernameCheckError(true);
       } finally {
         clearTimeout(timer);
-        if (usernameRef.current === username) {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        if (requestIdRef.current === requestId) {
           setCheckingUsername(false);
         }
       }
+    },
+    [user?.username]
+  );
+
+  useEffect(() => {
+    const requestId = ++requestIdRef.current;
+    abortActiveCheck();
+
+    if (isUnchanged || !username) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCheckingUsername(false);
+      setUsernameAvailable(null);
+      setUsernameCheckError(false);
+      return undefined;
+    }
+
+    if (!USERNAME_PATTERN.test(username)) {
+      setCheckingUsername(false);
+      setUsernameAvailable(false);
+      setUsernameCheckError(false);
+      return undefined;
+    }
+
+    setCheckingUsername(true);
+    setUsernameCheckError(false);
+    const timeout = setTimeout(() => {
+      if (requestIdRef.current !== requestId) return;
+      checkUsernameAvailability(username);
     }, 400);
 
-    return () => clearTimeout(timeout);
-  }, [username, isUnchanged]);
+    return () => {
+      clearTimeout(timeout);
+      requestIdRef.current += 1;
+      abortActiveCheck();
+    };
+  }, [username, isUnchanged, checkUsernameAvailability]);
 
   const canSubmit = !isUnchanged && USERNAME_PATTERN.test(username) && usernameAvailable === true;
 
@@ -108,7 +121,7 @@ const ProfileModal = ({ onClose }) => {
     setError('');
     try {
       const response = await api.patch('/auth/me/username', { username });
-      setUser(response.data);
+      setUser({ ...user, ...response.data });
       toast.success('Username updated.');
       onClose();
     } catch (err) {
@@ -120,8 +133,8 @@ const ProfileModal = ({ onClose }) => {
 
   const handleChangePassword = async (e) => {
     e.preventDefault();
-    if (newPassword.length < MIN_PASSWORD) {
-      toast.error(`Password should have at least ${MIN_PASSWORD} characters.`);
+    if (Array.from(newPassword).length < minPasswordLength) {
+      toast.error(`Password should have at least ${minPasswordLength} characters.`);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -161,6 +174,11 @@ const ProfileModal = ({ onClose }) => {
       <div className="gc-field">
         <label className="gc-label gc-mb-1">Email Address</label>
         <div className="gc-settings-value">{user?.email}</div>
+      </div>
+
+      <div className="gc-field">
+        <label className="gc-label gc-mb-1">Account ID</label>
+        <div className="gc-settings-value">{user?.id}</div>
       </div>
 
       <div className="gc-field">
@@ -262,7 +280,7 @@ const ProfileModal = ({ onClose }) => {
             className="gc-input"
             required
             autoComplete="new-password"
-            placeholder={`At least ${MIN_PASSWORD} characters`}
+            placeholder={`At least ${minPasswordLength} characters`}
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
           />
