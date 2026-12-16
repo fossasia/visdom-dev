@@ -17,8 +17,10 @@ the proxy, which would hash the request onto a single one.
 
 import asyncio
 import concurrent.futures
+import http.client
 import json
 import logging
+import math
 import os
 import re
 import socket
@@ -127,7 +129,7 @@ def admin_call(address: str, path: str, body: bytes, timeout: float) -> dict | N
     try:
         with urllib.request.urlopen(request, timeout=timeout, context=internal_tls()) as response:
             answer = json.loads(_read_within(response, deadline) or b"{}")
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as exc:
         logging.warning("could not call %s on %s: %s", path, address, exc)
         return None
     if not isinstance(answer, dict):
@@ -407,10 +409,14 @@ def evict_workspace(slug: str, reason: str | None = None, timeout: float | None 
 
 
 def _closed(answer: dict | None) -> int:
-    try:
-        return int((answer or {}).get("closed", 0))
-    except (TypeError, ValueError):
+    value = (answer or {}).get("closed", 0)
+    if isinstance(value, float) and not (math.isfinite(value) and value.is_integer()):
         return 0
+    try:
+        count = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return max(count, 0)
 
 
 class FilesKept(RuntimeError):

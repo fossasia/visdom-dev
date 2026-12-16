@@ -1,5 +1,6 @@
 # Copyright 2017-present, The Visdom Authors
 """Asking the visdom instances to close the sockets they hold for a workspace."""
+import http.client
 import io
 import json
 import urllib.error
@@ -56,6 +57,20 @@ def test_an_answer_without_a_usable_count_counts_as_nothing(instances, answer):
     assert activity.evict_workspace("team-a") == 1
 
 
+@pytest.mark.parametrize("closed", [float("inf"), float("-inf"), float("nan"), 1.5, -0.5, -2, "-1"])
+def test_a_count_that_is_not_a_whole_number_of_sockets_counts_as_nothing(instances, closed):
+    instances({"visdom-1:8097": {"closed": closed}, "visdom-2:8097": {"closed": 2}})
+
+    assert activity.evict_workspace("team-a") == 2
+
+
+@pytest.mark.parametrize("closed, counted", [(4.0, 4), ("4", 4), (0, 0)])
+def test_a_whole_count_is_still_added_up(instances, closed, counted):
+    instances({"visdom-1:8097": {"closed": closed}})
+
+    assert activity.evict_workspace("team-a") == counted
+
+
 def test_the_reason_is_passed_on_when_there_is_one(instances):
     asked = instances({"visdom-1:8097": {"closed": 1}})
 
@@ -107,6 +122,11 @@ class _Answer(io.BytesIO):
 
     def __exit__(self, *exc):
         self.close()
+
+
+class _CutShort(_Answer):
+    def read(self, *args):
+        raise http.client.IncompleteRead(b'{"clo', 12)
 
 
 @pytest.fixture
@@ -183,3 +203,39 @@ def test_admin_call_reads_an_empty_answer_as_an_empty_one(monkeypatch, admin_key
     _answering(monkeypatch, b"")
 
     assert activity.admin_call("visdom-1:8097", activity.EVICT_PATH, b"{}", timeout=1.0) == {}
+
+
+def test_admin_call_gives_none_when_the_answer_is_cut_short(monkeypatch, admin_key):
+    monkeypatch.setattr(activity.urllib.request, "urlopen", lambda request, timeout, context: _CutShort())
+
+    assert activity.admin_call("visdom-1:8097", activity.EVICT_PATH, b"{}", timeout=1.0) is None
+
+
+def test_admin_call_gives_none_when_the_answer_is_not_http(monkeypatch, admin_key):
+    _answering(monkeypatch, error=http.client.BadStatusLine("garbage"))
+
+    assert activity.admin_call("visdom-1:8097", activity.EVICT_PATH, b"{}", timeout=1.0) is None
+
+
+def _answering_each(monkeypatch, answers):
+    monkeypatch.setattr(activity, "instance_addresses", lambda: [f"{host}:8097" for host in answers])
+    monkeypatch.setattr(
+        activity.urllib.request,
+        "urlopen",
+        lambda request, timeout, context: answers[request.host.split(":")[0]],
+    )
+
+
+def test_an_instance_whose_answer_is_cut_short_counts_as_nothing(monkeypatch, admin_key):
+    """IncompleteRead is an HTTPException, not an OSError."""
+    _answering_each(monkeypatch, {"visdom-1": _CutShort(), "visdom-2": _Answer(b'{"closed": 3}')})
+
+    assert activity.evict_workspace("team-a") == 3
+
+
+@pytest.mark.parametrize("body", [b'{"closed": Infinity}', b'{"closed": NaN}', b'{"closed": -1e999}'])
+def test_a_count_json_reads_as_infinite_counts_as_nothing(monkeypatch, admin_key, body):
+    """Python's json accepts Infinity and NaN, so an instance can send them."""
+    _answering_each(monkeypatch, {"visdom-1": _Answer(body), "visdom-2": _Answer(b'{"closed": 1}')})
+
+    assert activity.evict_workspace("team-a") == 1
