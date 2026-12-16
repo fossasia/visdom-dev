@@ -397,28 +397,6 @@ body {
   box-sizing: border-box;
 }
 
-@media (max-width: 600px) {
-  .gc-shell { flex-wrap: wrap; }
-  .gc-main { padding: 16px; }
-  .gc-sidebar[data-pinned="true"] {
-    --panel-width: 100%;
-    position: static;
-    height: auto;
-  }
-
-  .gc-sidebar[data-pinned="true"] .gc-sidebar-nav {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    margin-top: 12px;
-  }
-
-  .gc-sidebar[data-pinned="true"] .gc-tab-viz {
-    grid-column: 1 / -1;
-    margin-top: 0;
-    padding-top: 9px;
-  }
-}
-
 /* Card surface primitive (matches Visdom's flat .visdom-panel + eventyay's card radius/shadow) */
 .gc-panel {
   background: var(--vc-surface);
@@ -563,6 +541,28 @@ body {
 .gc-tab.active {
   color: #ffffff;
   background: var(--vc-blue);
+}
+
+@media (max-width: 600px) {
+  .gc-shell { flex-wrap: wrap; }
+  .gc-main { padding: 16px; }
+  .gc-sidebar[data-pinned="true"] {
+    --panel-width: 100%;
+    position: static;
+    height: auto;
+  }
+
+  .gc-sidebar[data-pinned="true"] .gc-sidebar-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 12px;
+  }
+
+  .gc-sidebar[data-pinned="true"] .gc-tab-viz {
+    grid-column: 1 / -1;
+    margin-top: 0;
+    padding-top: 9px;
+  }
 }
 
 .gc-tab-viz {
