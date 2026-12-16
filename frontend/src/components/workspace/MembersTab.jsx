@@ -17,7 +17,8 @@ const isSameMember = (a, b) => {
 const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChanged }) => {
   const [membersState, setMembersState] = useState({ workspaceId, items: [] });
   const [fetchState, setFetchState] = useState({ workspaceId, loading: true, error: '' });
-  const [showInvite, setShowInvite] = useState(false);
+  const [inviteWorkspaceId, setInviteWorkspaceId] = useState(null);
+  const showInvite = inviteWorkspaceId === workspaceId;
   const confirm = useConfirm();
   const toast = useToast();
   const fetchGenerationRef = useRef(0);
@@ -51,9 +52,11 @@ const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChang
     try {
       const data = await cachedGet(key, () => api.get(key).then((res) => res.data), { force });
       if (reqId !== fetchGenerationRef.current || targetWorkspaceId !== activeWorkspaceIdRef.current) return;
-      const reconciled = pendingOpsRef.current
-        .slice(opStartIndex)
-        .reduce((acc, op) => op(acc), data);
+      const ops = pendingOpsRef.current.slice(opStartIndex);
+      const reconciled = ops.reduce((acc, op) => op(acc), data);
+      if (ops.length > 0) {
+        invalidate(key);
+      }
       setMembersState({ workspaceId: targetWorkspaceId, items: reconciled });
     } catch (err) {
       if (reqId !== fetchGenerationRef.current || targetWorkspaceId !== activeWorkspaceIdRef.current) return;
@@ -79,7 +82,7 @@ const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChang
   }, [fetchMembers, workspaceId]);
 
   const handleInvited = (member, targetWorkspaceId = workspaceId) => {
-    setShowInvite(false);
+    setInviteWorkspaceId((prev) => (prev === targetWorkspaceId ? null : prev));
     invalidate(`/workspaces/${targetWorkspaceId}/members`);
     applyMutation(targetWorkspaceId, (prev) =>
       prev.some((m) => isSameMember(m, member))
@@ -193,7 +196,7 @@ const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChang
           Members ({members.length})
         </span>
         {isAdmin && (
-          <button className="gc-btn gc-btn-primary" onClick={() => setShowInvite(true)} type="button">
+          <button className="gc-btn gc-btn-primary" onClick={() => setInviteWorkspaceId(workspaceId)} type="button">
             <UserPlus size={13} />
             Invite
           </button>
@@ -340,7 +343,7 @@ const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChang
         <InviteMemberModal
           key={workspaceId}
           workspaceId={workspaceId}
-          onClose={() => setShowInvite(false)}
+          onClose={() => setInviteWorkspaceId(null)}
           onInvited={(member) => handleInvited(member, workspaceId)}
         />
       )}

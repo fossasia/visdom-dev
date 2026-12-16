@@ -20,9 +20,9 @@ const SharedLinksTab = ({ workspaceId, isAdmin }) => {
   const [customExpiresAt, setCustomExpiresAt] = useState('');
   const [password, setPassword] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
-  const [copiedId, setCopiedId] = useState(null);
+  const [submittingWorkspaceId, setSubmittingWorkspaceId] = useState(null);
+  const [createErrorState, setCreateErrorState] = useState({ workspaceId, message: '' });
+  const [copiedState, setCopiedState] = useState({ workspaceId, id: null });
   const fetchGenerationRef = useRef(0);
   const activeWorkspaceIdRef = useRef(workspaceId);
   const inFlightFetchRef = useRef(null);
@@ -31,6 +31,9 @@ const SharedLinksTab = ({ workspaceId, isAdmin }) => {
   const links = linksState.workspaceId === workspaceId ? linksState.items : [];
   const loading = fetchState.workspaceId === workspaceId ? fetchState.loading : true;
   const loadError = fetchState.workspaceId === workspaceId ? fetchState.error : '';
+  const submitting = submittingWorkspaceId === workspaceId;
+  const error = createErrorState.workspaceId === workspaceId ? createErrorState.message : '';
+  const copiedId = copiedState.workspaceId === workspaceId ? copiedState.id : null;
 
   const applyMutation = (targetWorkspaceId, updater) => {
     if (targetWorkspaceId !== activeWorkspaceIdRef.current) return false;
@@ -54,9 +57,11 @@ const SharedLinksTab = ({ workspaceId, isAdmin }) => {
     try {
       const data = await cachedGet(key, () => api.get(key).then((res) => res.data), { force });
       if (reqId !== fetchGenerationRef.current || targetWorkspaceId !== activeWorkspaceIdRef.current) return;
-      const reconciled = pendingOpsRef.current
-        .slice(opStartIndex)
-        .reduce((acc, op) => op(acc), data);
+      const ops = pendingOpsRef.current.slice(opStartIndex);
+      const reconciled = ops.reduce((acc, op) => op(acc), data);
+      if (ops.length > 0) {
+        invalidate(key);
+      }
       setLinksState({ workspaceId: targetWorkspaceId, items: reconciled });
     } catch (err) {
       if (reqId !== fetchGenerationRef.current || targetWorkspaceId !== activeWorkspaceIdRef.current) return;
@@ -78,16 +83,16 @@ const SharedLinksTab = ({ workspaceId, isAdmin }) => {
     activeWorkspaceIdRef.current = workspaceId;
     pendingOpsRef.current = [];
     inFlightFetchRef.current = null;
-    setError('');
-    setSubmitting(false);
+    setCreateErrorState({ workspaceId, message: '' });
+    setCopiedState({ workspaceId, id: null });
     fetchLinks();
   }, [fetchLinks, workspaceId]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
     const targetWorkspaceId = workspaceId;
-    setSubmitting(true);
-    setError('');
+    setSubmittingWorkspaceId(targetWorkspaceId);
+    setCreateErrorState({ workspaceId: targetWorkspaceId, message: '' });
     try {
       const response = await api.post(`/workspaces/${targetWorkspaceId}/share`, {
         role,
@@ -109,12 +114,13 @@ const SharedLinksTab = ({ workspaceId, isAdmin }) => {
       toast.success('Share link generated.');
     } catch (err) {
       if (activeWorkspaceIdRef.current === targetWorkspaceId) {
-        setError(parseApiError(err, 'Failed to generate share link.'));
+        setCreateErrorState({
+          workspaceId: targetWorkspaceId,
+          message: parseApiError(err, 'Failed to generate share link.'),
+        });
       }
     } finally {
-      if (activeWorkspaceIdRef.current === targetWorkspaceId) {
-        setSubmitting(false);
-      }
+      setSubmittingWorkspaceId((prev) => (prev === targetWorkspaceId ? null : prev));
     }
   };
 
@@ -138,10 +144,19 @@ const SharedLinksTab = ({ workspaceId, isAdmin }) => {
   };
 
   const handleCopy = async (link) => {
+    const targetWorkspaceId = workspaceId;
     const ok = await copyToClipboard(shareUrl(link.id));
     if (ok) {
-      setCopiedId(link.id);
-      setTimeout(() => setCopiedId(null), 2000);
+      if (activeWorkspaceIdRef.current === targetWorkspaceId) {
+        setCopiedState({ workspaceId: targetWorkspaceId, id: link.id });
+        setTimeout(() => {
+          setCopiedState((prev) =>
+            prev.workspaceId === targetWorkspaceId && prev.id === link.id
+              ? { workspaceId: null, id: null }
+              : prev
+          );
+        }, 2000);
+      }
       toast.success('Share link copied to clipboard.');
     } else {
       toast.error('Could not copy automatically — copy the link manually.');
