@@ -131,6 +131,7 @@ def test_is_valid_username_format():
     from app.username import is_valid_username_format
 
     assert is_valid_username_format("aman")
+    assert is_valid_username_format("abc")
     assert is_valid_username_format("Aman_Rane-28")
     assert is_valid_username_format("a" * 30)
     assert not is_valid_username_format("ab")
@@ -138,6 +139,7 @@ def test_is_valid_username_format():
     assert not is_valid_username_format("no spaces")
     assert not is_valid_username_format("bad!name")
     assert not is_valid_username_format("")
+    assert not is_valid_username_format("aman\n")
 
 
 def test_slugify_seed():
@@ -156,6 +158,9 @@ def test_random_candidate_shape():
     assert seeded.startswith("alice-smith-")
     assert is_valid_username_format(seeded)
 
-    # Seeds that slugify to fewer than 3 chars fall back to a generated name.
+    # Seeds that slugify to fewer than 3 chars fall back to a generated name:
+    # adjective-noun-number, never a suffixed version of the short seed.
     for seed in (None, "", "!!!", "ab"):
-        assert is_valid_username_format(_random_candidate(seed))
+        candidate = _random_candidate(seed)
+        assert is_valid_username_format(candidate)
+        assert re.fullmatch(r"[a-z]+-[a-z]+-\d{3}", candidate), candidate
