@@ -92,6 +92,7 @@ describe('CreateWorkspaceModal', () => {
 
       expect(mocks.api.post).not.toHaveBeenCalled();
       expect(slugInput).toHaveValue('');
+      expect(screen.getByText('Slug must contain at least one letter or number.')).toBeInTheDocument();
 
       await user.type(slugInput, '-my--lab-');
       expect(slugInput).toHaveValue('-my-lab-');

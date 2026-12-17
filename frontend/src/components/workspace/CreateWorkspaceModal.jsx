@@ -39,8 +39,10 @@ const CreateWorkspaceModal = ({ onClose, onCreated }) => {
     e.preventDefault();
     const cleanName = name.trim();
     const cleanSlug = slugify(slug);
-    if (!cleanName || !cleanSlug) {
-      setSlug(cleanSlug);
+    if (!cleanName) return;
+    if (!cleanSlug) {
+      setSlug('');
+      setError('Slug must contain at least one letter or number.');
       return;
     }
 
