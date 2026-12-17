@@ -12,7 +12,6 @@ def test_standing_off_when_interval_not_positive(db_session):
 
 def test_standing_ok_at_exact_allowance_boundary(db_session):
     now = utcnow()
-    # every 60s -> allowance is max(5 * 60, 300) = 300 seconds.
     heartbeat.mark(db_session, heartbeat.USAGE, now - datetime.timedelta(seconds=300))
     db_session.commit()
     assert heartbeat.standing(db_session, heartbeat.USAGE, 60, now=now) == (True, "ok")
@@ -28,9 +27,20 @@ def test_standing_stopped_one_second_past_allowance(db_session):
     )
 
 
+def test_standing_stopped_just_past_allowance_by_fraction(db_session):
+    now = utcnow()
+    heartbeat.mark(
+        db_session, heartbeat.USAGE, now - datetime.timedelta(seconds=300.5)
+    )
+    db_session.commit()
+    assert heartbeat.standing(db_session, heartbeat.USAGE, 60, now=now) == (
+                False,
+                "last ran 5 minutes ago",
+    )
+    
+
 def test_standing_allowance_scales_with_interval(db_session):
     now = utcnow()
-    # every 600s -> allowance is max(5 * 600, 300) = 3000 seconds.
     heartbeat.mark(db_session, heartbeat.USAGE, now - datetime.timedelta(seconds=3000))
     db_session.commit()
     assert heartbeat.standing(db_session, heartbeat.USAGE, 600, now=now) == (True, "ok")
