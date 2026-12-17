@@ -65,10 +65,13 @@ jobs:
         run: alembic upgrade head
       - name: Models must match the migrations
         run: python scripts/check_migration_drift.py
-      - name: Check concurrent plan moves
+      - name: Check concurrent account changes and staff login upgrades
         env:
           TEST_POSTGRES_URL: ${{ env.DATABASE_URL }}
-        run: pytest tests/test_plan_move_races.py
+        run: >-
+          pytest tests/test_plan_move_races.py tests/test_staff_account_races.py
+          tests/test_password_reset.py::test_password_policy_after_waiting_for_staff_access
+          tests/test_staff_login_migration.py
       - name: The chain must reverse and replay
         run: |
           alembic downgrade base

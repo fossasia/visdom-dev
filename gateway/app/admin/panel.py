@@ -4,18 +4,17 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""The staff admin panel, mounted on its own route with its own login."""
+"""The staff admin panel, mounted on its own route."""
 
 import asyncio
 import base64
-import functools
+import hmac
 import logging
 import os
-import secrets
 import time
 import uuid
 from typing import get_args
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import wtforms
 from sqladmin import Admin, BaseView, ModelView, expose
@@ -30,9 +29,11 @@ from app import account_deletion, billing, bypass, payments
 from app import email as outbound
 from app.admin import activity, janitor, leftovers, permissions, roles, wording
 from app.admin.audit import StaffAuditBackend, remember
+from app.admin.identity import STAFF_SESSION_COOKIE, active_staff, lock_confirmed_user, lock_user
 from app.admin.limit_boxes import FeatureLines, LimitsField
 from app.config import settings
 from app.database import SessionLocal, engine
+from app.dependencies import user_for_access_token
 from app.models import (
     AdminAction,
     AdminUser,
@@ -48,7 +49,7 @@ from app.models import (
     utcnow,
 )
 from app.schemas.workspace import RoleLiteral
-from app.security import get_password_hash, verify_password
+from app.security import get_password_hash
 
 SESSION_KEY = "admin_user"
 ROLE_KEY = "admin_role"
@@ -59,66 +60,60 @@ MIN_SET_PASSWORD = 12
 DANGEROUS_ENVIRONMENTS = ("prod", "production", "live")
 
 
-@functools.lru_cache(maxsize=1)
-def _placeholder_hash():
-    """A hash no password matches, checked when there is no account to check.
+class StaffPanel(Admin):
+    async def login(self, request: Request):
+        return RedirectResponse(request.url_for("admin:index").path, status_code=303)
 
-    Refusing an unknown email then costs the same as refusing a wrong password,
-    so the time a sign-in takes does not say which emails are staff accounts.
-    """
-    return get_password_hash(secrets.token_urlsafe(32))
+    async def logout(self, request: Request):
+        return await self.templates.TemplateResponse(request, "sqladmin/sign_out.html")
+
+
+def _return_path(request: Request):
+    if request.method == "GET":
+        target = request.url.path
+        if request.url.query:
+            target += "?" + request.url.query
+        return target
+    page = urlsplit(request.headers.get("referer") or "")
+    base = request.url_for("admin:index").path
+    if page.netloc == request.url.netloc and page.path.startswith(base):
+        return page.path + ("?" + page.query if page.query else "")
+    return base
 
 
 class StaffAuth(AuthenticationBackend):
     def __init__(self, secret_key, path="/admin"):
-        super().__init__(secret_key=secret_key, https_only=settings.COOKIE_SECURE, path=path)
-
-    async def login(self, request: Request) -> bool:
-        form = await request.form()
-        email = (form.get("username") or "").strip().lower()
-        password = form.get("password") or ""
-        db = SessionLocal()
-        try:
-            admin = db.query(AdminUser).filter(AdminUser.email == email).first()
-            known = admin is not None and admin.is_active
-            matches = verify_password(password, admin.password_hash if known else _placeholder_hash())
-            if not (known and matches):
-                logging.info("admin login refused for %s", email)
-                return False
-            admin.last_login_at = utcnow()
-            db.commit()
-            request.session.update(
-                {SESSION_KEY: str(admin.id), ROLE_KEY: admin.role, EMAIL_KEY: admin.email}
-            )
-            logging.info("admin login for %s as %s", email, admin.role)
-            return True
-        finally:
-            db.close()
-
-    async def logout(self, request: Request) -> bool:
-        request.session.clear()
-        return True
+        # Older workers used their signed cookie alone to authenticate staff.
+        shared_login_key = hmac.digest(secret_key.encode(), b"visdom/staff-shared-login", "sha256").hex()
+        super().__init__(
+            secret_key=shared_login_key,
+            session_cookie=STAFF_SESSION_COOKIE,
+            https_only=settings.COOKIE_SECURE,
+            path=path,
+        )
 
     async def authenticate(self, request: Request):
-        admin_id = request.session.get(SESSION_KEY)
-        if not admin_id:
-            return RedirectResponse(request.url_for("admin:login"), status_code=302)
-        try:
-            admin_key = uuid.UUID(str(admin_id))
-        except ValueError:
-            request.session.clear()
-            return RedirectResponse(request.url_for("admin:login"), status_code=302)
-        db = SessionLocal()
-        try:
-            admin = db.query(AdminUser).filter(AdminUser.id == admin_key).first()
-            if admin is None or not admin.is_active:
+        with SessionLocal() as db:
+            user = user_for_access_token(db, request.cookies.get("session_token"))
+            if user is None:
                 request.session.clear()
-                return RedirectResponse(request.url_for("admin:login"), status_code=302)
-            request.session[ROLE_KEY] = admin.role
-            request.session[EMAIL_KEY] = admin.email
-            request.session[permissions.GRANTS_KEY] = permissions.held_by(db, admin)
-        finally:
-            db.close()
+                target = _return_path(request)
+                return RedirectResponse("/login?" + urlencode({"next": target}), status_code=303)
+
+            admin = active_staff(db, user.id)
+            if not user.is_active or user.trashed_at or user.deletion_requested_at or admin is None:
+                request.session.clear()
+                request.state.staff_login_url = "/login?" + urlencode({"next": _return_path(request)})
+                raise HTTPException(status_code=403, detail="Staff access is required.")
+
+            if request.session.get(SESSION_KEY) != str(admin.id):
+                request.session.clear()
+            request.session.update({
+                SESSION_KEY: str(admin.id),
+                ROLE_KEY: admin.role,
+                EMAIL_KEY: admin.email,
+                permissions.GRANTS_KEY: permissions.held_by(db, admin),
+            })
         return True
 
 
@@ -317,7 +312,7 @@ class UserAdmin(ChangeableView, model=User):
             data.pop("password_hash", None)
         if not is_created:
             # A staff trash or restore may have committed after this form loaded.
-            current = await asyncio.to_thread(account_deletion.lock_user, object_session(model), model.id)
+            current = await asyncio.to_thread(lock_user, object_session(model), model.id)
             if current is None:
                 raise HTTPException(status_code=404, detail="This account no longer exists.")
         if model.trashed_at is not None and data.get("is_active"):
@@ -326,6 +321,8 @@ class UserAdmin(ChangeableView, model=User):
                 detail="This account is in the trash. Restore it from the Account trash page.",
             )
         await super().on_model_change(data, model, is_created, request)
+        if model.is_active and not data.get("is_active", True) and active_staff(object_session(model), model.id):
+            raise HTTPException(status_code=400, detail="Stop this person's staff access first.")
         if chosen:
             data["password_hash"] = get_password_hash(chosen)
             model.token_version = (model.token_version or 0) + 1
@@ -850,18 +847,22 @@ class WorkspaceInviteAdmin(RoleScopedView, model=WorkspaceInvite):
 def _other_active_superadmins(db, admin):
     """Superadmins other than this one who can still sign in.
 
-    Locked while it is read, for the same reason the workspace admin check is:
-    two staff stopping the last two superadmins at once would each see the
-    other and both be let through, leaving a console nobody can open.
+    Lock the staff rows in order. Each editor already holds a different
+    dashboard account lock, so trying to lock those rows again would deadlock.
     """
     superadmins = (
         db.query(AdminUser)
+        .join(User, User.id == AdminUser.user_id)
         .filter(
+            User.is_active.is_(True),
+            User.deletion_requested_at.is_(None),
+            User.trashed_at.is_(None),
+            User.plot_removal_started_at.is_(None),
             AdminUser.role == roles.SUPERADMIN,
             AdminUser.is_active.is_(True),
         )
         .order_by(AdminUser.id)
-        .with_for_update()
+        .with_for_update(of=AdminUser)
         .all()
     )
     return [other for other in superadmins if other.id != admin.id]
@@ -1096,22 +1097,18 @@ class AdminUserAdmin(RoleScopedView, model=AdminUser):
         AdminUser.last_login_at: _to_the_minute("last_login_at", "never"),
     }
     column_details_exclude_list = [AdminUser.password_hash]
-    form_columns = [
-        AdminUser.email,
-        AdminUser.role,
-        AdminUser.password_hash,
-        AdminUser.is_active,
-    ]
-    form_create_rules = ["email", "role", "password_hash"]
+    form_include_pk = True
+    form_columns = [AdminUser.email, AdminUser.role, AdminUser.user_id, AdminUser.is_active]
+    form_create_rules = ["email", "role", "user_id"]
     form_edit_rules = ["is_active"]
-    form_overrides = {"role": wtforms.SelectField, "password_hash": wtforms.PasswordField}
+    form_overrides = {"role": wtforms.SelectField}
     form_args = {
         "email": {"validators": [wtforms.validators.Email()]},
         "role": {"choices": [(name, name) for name in roles.ROLES]},
-        "password_hash": {
-            "label": "Password",
-            "description": f"At least {MIN_SET_PASSWORD} characters. Shown to nobody after this.",
-            "validators": [wtforms.validators.Length(min=MIN_SET_PASSWORD)],
+        "user_id": {
+            "label": "Dashboard account ID",
+            "description": "Confirm this ID directly with the staff member before granting access.",
+            "validators": [wtforms.validators.DataRequired()],
         },
     }
 
@@ -1123,58 +1120,58 @@ class AdminUserAdmin(RoleScopedView, model=AdminUser):
     async def check_can_edit(self, request: Request, model) -> bool:
         return roles.can_change(request.session.get(ROLE_KEY), self.model.__name__)
 
-    async def on_model_change(
-        self, data: dict, model, is_created: bool, request: Request
-    ) -> None:
-        """Creating checks the whole form. Editing may only stop an account."""
-        remember(request, data, model, is_created)
-        role = request.session.get(ROLE_KEY)
-        if not is_created:
-            self._check_edit(data, model, role)
-            return
-
-        if not roles.can_add(role, self.model.__name__):
+    async def insert_model(self, request: Request, data: dict):
+        """Validate the link and insert it while the same transaction holds the account lock."""
+        if not roles.can_add(request.session.get(ROLE_KEY), self.model.__name__):
             raise HTTPException(status_code=403, detail="Your role cannot add staff.")
-
-        data["email"] = (data.get("email") or "").strip().lower()
-        if not data["email"]:
+        email = (data.get("email") or "").strip().lower()
+        if not email:
             raise HTTPException(status_code=400, detail="An email is required.")
-
-        if data.get("role") not in roles.ROLES:
+        role = data.get("role")
+        if role not in roles.ROLES:
             raise HTTPException(
                 status_code=400,
                 detail="Role must be one of: %s." % ", ".join(roles.ROLES),
             )
 
-        password = data.get("password_hash") or ""
-        if len(password) < MIN_SET_PASSWORD:
-            raise HTTPException(
-                status_code=400,
-                detail=f"The password must be at least {MIN_SET_PASSWORD} characters.",
-            )
-        data["password_hash"] = get_password_hash(password)
+        staff = await asyncio.to_thread(self._create_staff, data.get("user_id"), email, role)
+        await self._emit_audit(request, "create", staff.id, {"email": email, "role": role, "user_id": staff.user_id})
+        return staff
 
-        db = SessionLocal()
-        try:
-            taken = (
-                db.query(AdminUser).filter(AdminUser.email == data["email"]).first()
-            )
-        finally:
-            db.close()
-        if taken is not None:
-            raise HTTPException(
-                status_code=400,
-                detail="A staff account already exists for that email.",
-            )
+    def _create_staff(self, user_id, email, role):
+        with self.session_maker(expire_on_commit=False) as db:
+            user = lock_confirmed_user(db, user_id, email)
+            if user is None:
+                raise HTTPException(status_code=400, detail="No active dashboard account matches that ID and email.")
+            taken = db.query(AdminUser.id).filter(or_(AdminUser.email == email, AdminUser.user_id == user.id)).first()
+            if taken:
+                raise HTTPException(status_code=400, detail="A staff account already exists for that email or ID.")
+            staff = AdminUser(email=email, role=role, user_id=user.id)
+            db.add(staff)
+            db.commit()
+            return staff
 
-    def _check_edit(self, data, model, role):
-        """Drop anything but the fields this role may set, then hold the line
-        that at least one superadmin is left able to sign in.
+    async def on_model_change(
+        self, data: dict, model, is_created: bool, request: Request
+    ) -> None:
+        """SQLAdmin edits the attached staff record after this hook returns."""
+        await asyncio.to_thread(self._check_edit, data, model, request)
 
-        A panel that can lock everyone out of itself is a panel whose recovery
-        is a shell on the box, which is the thing this view exists to avoid.
-        """
-        allowed = roles.editable_fields(role, self.model.__name__)
+    def _check_edit(self, data, model, request):
+        db = object_session(model)
+        linked_id, email = model.user_id, model.email
+        enabling = bool(data.get("is_active"))
+        if enabling:
+            if lock_confirmed_user(db, linked_id, email) is None:
+                raise HTTPException(status_code=400, detail="No active dashboard account matches that ID and email.")
+        elif linked_id is not None:
+            lock_user(db, linked_id)
+        # Bootstrap can link an older staff record that has no dashboard account to lock.
+        db.refresh(model, with_for_update=enabling or linked_id is None)
+        if (model.user_id, model.email) != (linked_id, email):
+            raise HTTPException(status_code=409, detail="The linked dashboard account changed. Reload this form.")
+        remember(request, data, model, False)
+        allowed = roles.editable_fields(request.session.get(ROLE_KEY), self.model.__name__)
         refused = [
             key
             for key, value in data.items()
@@ -1189,12 +1186,14 @@ class AdminUserAdmin(RoleScopedView, model=AdminUser):
             if key not in allowed:
                 data.pop(key)
 
-        if data.get("is_active") is False and model.role == roles.SUPERADMIN:
-            if not _other_active_superadmins(object_session(model), model):
-                raise HTTPException(
-                    status_code=400,
-                    detail="This is the last superadmin who can still sign in.",
-                )
+        if (
+            not data.get("is_active", True)
+            and model.is_active
+            and linked_id is not None
+            and model.role == roles.SUPERADMIN
+            and not _other_active_superadmins(db, model)
+        ):
+            raise HTTPException(status_code=400, detail="This is the last superadmin who can still sign in.")
 
 
 class PlanMovesView(BaseView):
@@ -1510,15 +1509,25 @@ class AccountTrashView(BaseView):
         staff = request.session.get(EMAIL_KEY)
         db = SessionLocal()
         try:
-            moved = []
+            moved, protected = [], []
             for user_id in picked:
-                email = account_deletion.trash(db, user_id, staff)
+                try:
+                    email = account_deletion.trash(db, user_id, staff)
+                except account_deletion.ActiveStaff as exc:
+                    db.rollback()
+                    protected.append(str(exc))
+                    continue
                 if email is not None:
                     moved.append((str(user_id), email))
         finally:
             db.close()
         for user_id, email in moved:
             _record_action(request, "update", "User", user_id, {"trashed": True, "email": email})
+        if protected:
+            message = f"Stop staff access for {', '.join(protected)} before moving those accounts to the trash."
+            if moved:
+                return "info", f"Moved {self._counted(len(moved))} to the trash. {message}"
+            return "error", message
         if not moved:
             return "info", "None of those accounts could be moved to the trash."
         return "success", f"Moved {self._counted(len(moved))} to the trash. Nothing was deleted."
@@ -1572,6 +1581,9 @@ class AccountTrashView(BaseView):
                     )
                     if result is not None:
                         gone += 1
+                except account_deletion.ActiveStaff:
+                    db.rollback()
+                    stayed.append(f"{email} still has staff access")
                 except account_deletion.StillNeeded as exc:
                     db.rollback()
                     stayed.append(f"{email} still owns {exc}, which other people use")
@@ -2430,7 +2442,7 @@ def _favicon_data_uri():
 
 def mount_admin(app, secret_key, base_url="/admin"):
     """Attach the admin panel to a FastAPI app."""
-    admin = Admin(
+    admin = StaffPanel(
         app=app,
         engine=engine,
         base_url=base_url,
@@ -2439,6 +2451,9 @@ def mount_admin(app, secret_key, base_url="/admin"):
         templates_dir=os.path.join(os.path.dirname(__file__), "templates"),
         authentication_backend=StaffAuth(secret_key=secret_key, path=base_url),
         audit_backend=StaffAuditBackend(SessionLocal, SESSION_KEY, EMAIL_KEY),
+    )
+    admin.templates.env.globals["staff_renew_interval_ms"] = max(
+        1000, min(10 * 60_000, settings.ACCESS_TOKEN_EXPIRE_MINUTES * 30_000)
     )
     admin.templates.env.globals["overview_cards"] = overview_cards
     admin.templates.env.globals["admin_environment"] = admin_environment

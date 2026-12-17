@@ -740,9 +740,10 @@
     </span>
     {% endif %}
     {% if admin.authentication_backend %}
-    <a href="{{ request.url_for('admin:logout') }}" class="ap-chip" title="{{ _('Logout') }}">
-      <i class="fa fa-sign-out"></i><span>{{ _("Logout") }}</span>
-    </a>
+    <a href="/" class="ap-chip">Switch to user mode</a>
+    <form action="/api/v1/auth/logout?return_to_login=true" method="post">
+      <button type="submit" class="ap-chip"><i class="fa fa-sign-out"></i>{{ _("Logout") }}</button>
+    </form>
     {% endif %}
   </div>
 </header>
@@ -1028,6 +1029,74 @@
     } else {
       showFlashes();
     }
+  })();
+</script>
+<script>
+  (() => {
+    const RENEW_EVERY = {{ staff_renew_interval_ms }};
+    const send = window.fetch.bind(window);
+    let renewedAt = 0;
+    let pending = null;
+
+    const renew = () => {
+      pending = pending || send("/api/v1/auth/refresh", { method: "POST", credentials: "same-origin" })
+        .then((answer) => {
+          if (answer.ok) renewedAt = Date.now();
+          return answer.ok;
+        })
+        .catch(() => false)
+        .finally(() => {
+          pending = null;
+        });
+      return pending;
+    };
+    const fresh = () => (Date.now() - renewedAt < RENEW_EVERY ? Promise.resolve(true) : renew());
+    const isStaffWrite = (method, address) => {
+      const url = new URL(address, window.location.href);
+      return !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) &&
+        url.origin === window.location.origin && !url.pathname.startsWith("/api/v1/auth/");
+    };
+    const ended = () => window.apToast(
+      "Could not confirm your session. Your edits are still here. Check your connection or sign in again in another tab, then retry.",
+      "error",
+    );
+
+    renew();
+    setInterval(renew, RENEW_EVERY);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) fresh();
+    });
+
+    document.addEventListener("submit", async (event) => {
+      const form = event.target;
+      const method = event.submitter?.getAttribute("formmethod") || form.method;
+      const action = event.submitter?.getAttribute("formaction") || form.action;
+      if (form.dataset.renewed || !isStaffWrite(method, action)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (form.dataset.renewing) return;
+      form.dataset.renewing = "yes";
+      const confirmed = await renew();
+      delete form.dataset.renewing;
+      if (!confirmed) {
+        ended();
+        return;
+      }
+      form.dataset.renewed = "yes";
+      if (event.submitter) form.requestSubmit(event.submitter);
+      else form.requestSubmit();
+      delete form.dataset.renewed;
+    }, true);
+
+    window.fetch = async (input, init = {}) => {
+      const method = (init.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+      const address = input instanceof Request ? input.url : String(input);
+      if (isStaffWrite(method, address) && !(await renew())) {
+        ended();
+        throw new Error("Could not confirm the staff session.");
+      }
+      return send(input, init);
+    };
   })();
 </script>
 {% endblock %}

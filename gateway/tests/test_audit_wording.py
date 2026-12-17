@@ -12,6 +12,7 @@ from app.admin import wording
 CASES = [
     ("update", "user", {"is_active": False, "was": {"is_active": True}}, "a@x.io", "Suspended account a@x.io."),
     ("update", "user", {"is_active": True}, "a@x.io", "Switched account a@x.io back on."),
+    ("sign_in", "AdminUser", None, "a@x.io", "Signed in."),
     (
         "update",
         "user",
