@@ -2,6 +2,8 @@
 
 import uuid
 
+from staff_accounts import create_staff
+
 from app.admin.identity import (
     active_staff,
     lock_confirmed_user,
@@ -9,7 +11,6 @@ from app.admin.identity import (
     staff_password_too_short,
 )
 from app.models import AdminAction, User, utcnow
-from staff_accounts import create_staff
 
 
 def make_staff(db, email="staff@example.com"):
