@@ -6,11 +6,12 @@ from app.admin import server_stats
 
 def test_memory_reads_total_and_used_bytes():
     meminfo = "MemTotal:       16384000 kB\nMemFree:         1024000 kB\nMemAvailable:    8192000 kB\n"
-    with patch("builtins.open", mock_open(read_data=meminfo)):
+    with patch("builtins.open", mock_open(read_data=meminfo)) as mocked_open:
         assert server_stats._memory() == {
             "total": 16384000 * 1024,
             "used": (16384000 - 8192000) * 1024,
         }
+    mocked_open.assert_called_once_with("/proc/meminfo")
 
 
 def test_memory_missing_available_returns_none():
@@ -30,8 +31,9 @@ def test_memory_unreadable_file_returns_none():
 
 
 def test_uptime_reads_first_value():
-    with patch("builtins.open", mock_open(read_data="12345.67 89012.34\n")):
+    with patch("builtins.open", mock_open(read_data="12345.67 89012.34\n")) as mocked_open:
         assert server_stats._uptime() == 12345.67
+    mocked_open.assert_called_once_with("/proc/uptime")
 
 
 def test_uptime_empty_or_garbled_returns_none():
@@ -44,14 +46,14 @@ def test_uptime_empty_or_garbled_returns_none():
 
 
 def test_load_reads_one_minute_average():
-    with patch("app.admin.server_stats.os.getloadavg", return_value=(1.5, 1.0, 0.5)):
+    with patch("app.admin.server_stats.os.getloadavg", return_value=(1.5, 1.0, 0.5), create=True):
         assert server_stats._load() == 1.5
 
 
 def test_load_unavailable_returns_none():
-    with patch("app.admin.server_stats.os.getloadavg", side_effect=OSError("no loadavg")):
+    with patch("app.admin.server_stats.os.getloadavg", side_effect=OSError("no loadavg"), create=True):
         assert server_stats._load() is None
-    with patch("app.admin.server_stats.os.getloadavg", side_effect=AttributeError("no loadavg")):
+    with patch("app.admin.server_stats.os.getloadavg", side_effect=AttributeError("no loadavg"), create=True):
         assert server_stats._load() is None
 
 
