@@ -82,6 +82,11 @@ const members = [
         status: 'active',
     },
 ];
+const memberPage = (items, total = items.length, next_cursor = null) => ({
+    items,
+    total,
+    next_cursor,
+});
 
 const pendingApprovalMember = {
     user_id: 'user-3',
@@ -104,12 +109,12 @@ describe('MembersTab', () => {
         vi.clearAllMocks();
 
         mockCachedGet.mockImplementation((_key, fetcher) => fetcher());
-        mockGet.mockResolvedValue({ data: members });
+        mockGet.mockResolvedValue({ data: memberPage(members) });
         mockConfirm.mockResolvedValue(true);
     });
 
     it('shows pending acceptance badge and Cancel invite button', async () => {
-        mockCachedGet.mockResolvedValue([pendingAcceptanceMember]);
+        mockCachedGet.mockResolvedValue(memberPage([pendingAcceptanceMember]));
 
         render(
             <MembersTab
@@ -130,7 +135,7 @@ describe('MembersTab', () => {
     it('cancels a pending invite after confirmation', async () => {
         const user = userEvent.setup();
 
-        mockCachedGet.mockResolvedValue([pendingAcceptanceMember]);
+        mockCachedGet.mockResolvedValue(memberPage([pendingAcceptanceMember]));
         mockDelete.mockResolvedValue({});
 
         render(
@@ -228,7 +233,7 @@ describe('MembersTab', () => {
 
     it('shows pending approval badge and Approve/Decline buttons', async () => {
         // Arrange: API returns a member waiting for admin approval
-        mockCachedGet.mockResolvedValue([pendingApprovalMember]);
+        mockCachedGet.mockResolvedValue(memberPage([pendingApprovalMember]));
 
         render(
             <MembersTab
@@ -254,7 +259,7 @@ describe('MembersTab', () => {
         const user = userEvent.setup();
 
         // Arrange: member starts pending, API returns them as active after approval
-        mockCachedGet.mockResolvedValue([pendingApprovalMember]);
+        mockCachedGet.mockResolvedValue(memberPage([pendingApprovalMember]));
         mockPost.mockResolvedValue({
             data: { ...pendingApprovalMember, status: 'active' },
         });
@@ -285,7 +290,7 @@ describe('MembersTab', () => {
     it('declines a pending request after confirmation', async () => {
         const user = userEvent.setup();
 
-        mockCachedGet.mockResolvedValue([pendingApprovalMember]);
+        mockCachedGet.mockResolvedValue(memberPage([pendingApprovalMember]));
         mockDelete.mockResolvedValue({});
 
         render(
@@ -345,10 +350,41 @@ describe('MembersTab', () => {
         expect(screen.getByText('Members (2)')).toBeInTheDocument();
     });
 
+    it('loads the next member page when requested', async () => {
+        const user = userEvent.setup();
+        const additionalMember = {
+            user_id: 'user-3',
+            email: 'third@example.com',
+            role: 'member',
+            status: 'active',
+        };
+        mockGet
+            .mockResolvedValueOnce({ data: memberPage(members, 3, 'next-cursor') })
+            .mockResolvedValueOnce({ data: memberPage([additionalMember], 3) });
+
+        render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        const loadMore = await screen.findByRole('button', { name: 'Load more (2 of 3)' });
+        await user.click(loadMore);
+
+        expect(await screen.findByText('third@example.com')).toBeInTheDocument();
+        expect(screen.getByText('Members (3)')).toBeInTheDocument();
+        expect(mockGet).toHaveBeenLastCalledWith(
+            '/workspaces/workspace-1/members?limit=100&cursor=next-cursor',
+        );
+    });
+
 
 
     it('shows an empty state when there are no members', async () => {
-        mockCachedGet.mockResolvedValue([]);
+        mockCachedGet.mockResolvedValue(memberPage([]));
 
         render(
             <MembersTab
@@ -391,6 +427,15 @@ describe('MembersTab', () => {
 
     it('opens the invite modal and adds an invited member', async () => {
         const user = userEvent.setup();
+        const invitedMember = {
+            user_id: 'new-user',
+            email: 'new@example.com',
+            role: 'member',
+            status: 'active',
+        };
+        mockGet
+            .mockResolvedValueOnce({ data: memberPage(members) })
+            .mockResolvedValueOnce({ data: memberPage([...members, invitedMember]) });
 
         render(
             <MembersTab

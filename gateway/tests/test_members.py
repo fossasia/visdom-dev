@@ -1,4 +1,10 @@
 # Copyright 2017-present, The Visdom Authors
+import uuid
+
+from sqlalchemy import event
+
+from app.models import Membership, User, WorkspaceInvite
+
 WORKSPACES = "/api/v1/workspaces"
 
 
@@ -302,3 +308,153 @@ def test_unregistered_email_invite_lifecycle(client, make_user, make_workspace, 
     assert accepted.status_code == 200
     assert accepted.json()["status"] == "active"
     assert accepted.json()["role"] == "viewer"
+
+
+def test_list_members_keeps_legacy_list_response(client, make_user, make_workspace):
+    owner = make_user()
+    workspace = make_workspace(owner)
+
+    response = client.get(f"{WORKSPACES}/{workspace['id']}/members", headers=owner["headers"])
+
+    assert response.status_code == 200
+    assert isinstance(response.json(), list)
+    assert [member["email"] for member in response.json()] == [owner["email"]]
+    assert response.headers["x-total-count"] == "1"
+    assert "x-next-cursor" not in response.headers
+
+
+def test_list_members_paginates_members_and_invites(client, db_session, make_user, make_workspace):
+    owner = make_user()
+    workspace = make_workspace(owner)
+    members = [
+        User(
+            email=f"page-member-{index}@example.com",
+            username=f"page-member-{index}",
+            password_hash="unused",
+        )
+        for index in range(2)
+    ]
+    db_session.add_all(members)
+    db_session.flush()
+    db_session.add_all(
+            Membership(user_id=member.id, workspace_id=uuid.UUID(workspace["id"]), role="member")
+        for member in members
+    )
+    db_session.add_all(
+        WorkspaceInvite(
+            workspace_id=uuid.UUID(workspace["id"]),
+            email=f"pending-{index}@example.com",
+            role="viewer",
+        )
+        for index in range(2)
+    )
+    db_session.flush()
+
+    all_members = client.get(
+        f"{WORKSPACES}/{workspace['id']}/members", headers=owner["headers"]
+    ).json()
+    assert [member["email"] for member in all_members] == sorted(
+        member["email"] for member in all_members
+    )
+
+    first_page = client.get(
+        f"{WORKSPACES}/{workspace['id']}/members?limit=2", headers=owner["headers"]
+    )
+    assert first_page.status_code == 200
+    assert first_page.json()["total"] == 5
+    assert len(first_page.json()["items"]) == 2
+    assert first_page.json()["next_cursor"]
+
+    second_page = client.get(
+        f"{WORKSPACES}/{workspace['id']}/members?limit=2&cursor={first_page.json()['next_cursor']}",
+        headers=owner["headers"],
+    )
+    assert second_page.status_code == 200
+    assert second_page.json()["total"] == 5
+    assert len(second_page.json()["items"]) == 2
+    final_page = client.get(
+        f"{WORKSPACES}/{workspace['id']}/members?limit=2&cursor={second_page.json()['next_cursor']}",
+        headers=owner["headers"],
+    )
+    assert final_page.status_code == 200
+    assert final_page.json()["next_cursor"] is None
+    paged_items = (
+        first_page.json()["items"]
+        + second_page.json()["items"]
+        + final_page.json()["items"]
+    )
+    assert [member["email"] for member in paged_items] == sorted(
+        member["email"] for member in paged_items
+    )
+    assert len({member["email"] for member in paged_items}) == 5
+
+
+def test_list_members_is_bounded_and_does_not_query_users_per_member(
+    client, db_session, make_user, make_workspace
+):
+    owner = make_user()
+    workspace = make_workspace(owner)
+    members = [
+        User(
+            email=f"many-member-{index}@example.com",
+            username=f"many-member-{index}",
+            password_hash="unused",
+        )
+        for index in range(105)
+    ]
+    db_session.add_all(members)
+    db_session.flush()
+    db_session.add_all(
+            Membership(user_id=member.id, workspace_id=uuid.UUID(workspace["id"]), role="member")
+        for member in members
+    )
+    db_session.flush()
+
+    statements = []
+
+    def record_statement(_connection, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(db_session.bind, "before_cursor_execute", record_statement)
+    try:
+        response = client.get(
+            f"{WORKSPACES}/{workspace['id']}/members", headers=owner["headers"]
+        )
+    finally:
+        event.remove(db_session.bind, "before_cursor_execute", record_statement)
+
+    assert response.status_code == 200
+    assert isinstance(response.json(), list)
+    assert len(response.json()) == 100
+    assert response.headers["x-total-count"] == "106"
+    assert response.headers["x-next-cursor"]
+
+    selects_from_users = [statement for statement in statements if "FROM USERS" in statement.upper()]
+    assert len(selects_from_users) == 1  # Authentication only; member user data is joined eagerly.
+
+    paged_membership_selects = [
+        statement
+        for statement in statements
+        if "FROM MEMBERSHIPS" in statement.upper() and "JOIN USERS" in statement.upper()
+    ]
+    assert len(paged_membership_selects) == 1
+    assert "LIMIT" in paged_membership_selects[0].upper()
+
+    next_page = client.get(
+        f"{WORKSPACES}/{workspace['id']}/members?cursor={response.headers['x-next-cursor']}",
+        headers=owner["headers"],
+    )
+    assert next_page.status_code == 200
+    assert next_page.json()["total"] == 106
+    assert len(next_page.json()["items"]) == 6
+    assert next_page.json()["next_cursor"] is None
+
+    too_large = client.get(
+        f"{WORKSPACES}/{workspace['id']}/members?limit=101", headers=owner["headers"]
+    )
+    assert too_large.status_code == 422
+
+    invalid_cursor = client.get(
+        f"{WORKSPACES}/{workspace['id']}/members?cursor=invalid", headers=owner["headers"]
+    )
+    assert invalid_cursor.status_code == 422

@@ -32,6 +32,7 @@ export const cachedGet = (key, fetcher, { ttl = DEFAULT_TTL_MS, force = false } 
 };
 
 export const invalidate = (prefix) => {
+  generation += 1;
   [...entries.keys()].filter((key) => key.startsWith(prefix)).forEach((key) => entries.delete(key));
   [...inflight.keys()].filter((key) => key.startsWith(prefix)).forEach((key) => inflight.delete(key));
 };

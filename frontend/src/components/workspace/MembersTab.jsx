@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Crown, UserPlus, Users, X } from 'lucide-react';
 import { api } from '../../context/AuthContext';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -8,35 +8,79 @@ import InviteMemberModal from './InviteMemberModal';
 import { cachedGet, invalidate } from '../../utils/requestCache';
 import { ROLE_BADGE, parseApiError } from '../../utils/helpers';
 
+const MEMBER_PAGE_SIZE = 100;
+
 const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChanged }) => {
   const [members, setMembers] = useState([]);
+  const [totalMembers, setTotalMembers] = useState(0);
+  const [nextCursor, setNextCursor] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const confirm = useConfirm();
   const toast = useToast();
+  const listingGeneration = useRef(0);
 
   const fetchMembers = useCallback(async () => {
-    const key = `/workspaces/${workspaceId}/members`;
+    const key = `/workspaces/${workspaceId}/members?limit=${MEMBER_PAGE_SIZE}`;
+    const requestGeneration = ++listingGeneration.current;
+    invalidate(`/workspaces/${workspaceId}/members`);
     setLoading(true);
+    setLoadingMore(false);
     try {
       const data = await cachedGet(key, () => api.get(key).then((res) => res.data));
-      setMembers(data);
+      if (requestGeneration !== listingGeneration.current) return;
+      const page = Array.isArray(data) ? { items: data, total: data.length, next_cursor: null } : data;
+      setMembers(page.items);
+      setTotalMembers(page.total);
+      setNextCursor(page.next_cursor);
     } catch (err) {
       console.error('Error fetching members', err);
     } finally {
-      setLoading(false);
+      if (requestGeneration === listingGeneration.current) setLoading(false);
     }
   }, [workspaceId]);
+
+  const loadMoreMembers = async () => {
+    if (!nextCursor || loadingMore) return;
+
+    const requestGeneration = listingGeneration.current;
+    const requestWorkspaceId = workspaceId;
+    setLoadingMore(true);
+    try {
+      const response = await api.get(
+        `/workspaces/${workspaceId}/members?limit=${MEMBER_PAGE_SIZE}&cursor=${encodeURIComponent(nextCursor)}`
+      );
+      if (requestGeneration !== listingGeneration.current || requestWorkspaceId !== workspaceId) return;
+      if (response.data.total !== totalMembers) {
+        setLoadingMore(false);
+        await fetchMembers();
+        return;
+      }
+      const page = Array.isArray(response.data)
+        ? { items: response.data, total: response.data.length, next_cursor: null }
+        : response.data;
+      setMembers((prev) => [...prev, ...page.items]);
+      setTotalMembers(page.total);
+      setNextCursor(page.next_cursor);
+    } catch (err) {
+      if (requestGeneration === listingGeneration.current) {
+        toast.error(parseApiError(err, 'Failed to load more members.'));
+      }
+    } finally {
+      if (requestGeneration === listingGeneration.current) setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect
 fetchMembers();
   }, [fetchMembers]);
 
-  const handleInvited = (member) => {
+  const handleInvited = async () => {
     setShowInvite(false);
     invalidate(`/workspaces/${workspaceId}/members`);
-    setMembers((prev) => [...prev, member]);
+    await fetchMembers();
   };
 
   const handleRoleChange = async (userId, role) => {
@@ -63,6 +107,7 @@ fetchMembers();
       await api.delete(`/workspaces/${workspaceId}/members/${userId}`);
       invalidate(`/workspaces/${workspaceId}/members`);
       setMembers((prev) => prev.filter((m) => m.user_id !== userId));
+      setTotalMembers((prev) => Math.max(0, prev - 1));
       toast.success('Member removed.');
     } catch (err) {
       toast.error(parseApiError(err, 'Failed to remove member.'));
@@ -108,6 +153,7 @@ fetchMembers();
       }
       invalidate(`/workspaces/${workspaceId}/members`);
       setMembers((prev) => prev.filter((m) => m !== member));
+      setTotalMembers((prev) => Math.max(0, prev - 1));
       toast.success(opts.successMessage);
     } catch (err) {
       toast.error(parseApiError(err, 'Failed to cancel.'));
@@ -130,7 +176,7 @@ fetchMembers();
       <div className="gc-panel-header">
         <span className="gc-panel-title">
           <Users size={15} />
-          Members ({members.length})
+          Members ({totalMembers})
         </span>
         {isAdmin && (
           <button className="gc-btn gc-btn-primary" onClick={() => setShowInvite(true)} type="button">
@@ -264,6 +310,19 @@ fetchMembers();
               </div>
             );
           })}
+        </div>
+      )}
+
+      {!loading && nextCursor && (
+        <div className="gc-row">
+          <button
+            className="gc-btn"
+            disabled={loadingMore}
+            onClick={loadMoreMembers}
+            type="button"
+          >
+            {loadingMore ? 'Loading...' : `Load more (${members.length} of ${totalMembers})`}
+          </button>
         </div>
       )}
 
