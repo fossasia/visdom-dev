@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Crown, UserPlus, Users, X } from 'lucide-react';
 import { api } from '../../context/AuthContext';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -19,37 +19,56 @@ const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChang
   const [showInvite, setShowInvite] = useState(false);
   const confirm = useConfirm();
   const toast = useToast();
+  const listingGeneration = useRef(0);
 
   const fetchMembers = useCallback(async () => {
     const key = `/workspaces/${workspaceId}/members?limit=${MEMBER_PAGE_SIZE}`;
+    const requestGeneration = ++listingGeneration.current;
+    invalidate(`/workspaces/${workspaceId}/members`);
     setLoading(true);
+    setLoadingMore(false);
     try {
       const data = await cachedGet(key, () => api.get(key).then((res) => res.data));
-      setMembers(data.items);
-      setTotalMembers(data.total);
-      setNextCursor(data.next_cursor);
+      if (requestGeneration !== listingGeneration.current) return;
+      const page = Array.isArray(data) ? { items: data, total: data.length, next_cursor: null } : data;
+      setMembers(page.items);
+      setTotalMembers(page.total);
+      setNextCursor(page.next_cursor);
     } catch (err) {
       console.error('Error fetching members', err);
     } finally {
-      setLoading(false);
+      if (requestGeneration === listingGeneration.current) setLoading(false);
     }
   }, [workspaceId]);
 
   const loadMoreMembers = async () => {
     if (!nextCursor || loadingMore) return;
 
+    const requestGeneration = listingGeneration.current;
+    const requestWorkspaceId = workspaceId;
     setLoadingMore(true);
     try {
       const response = await api.get(
         `/workspaces/${workspaceId}/members?limit=${MEMBER_PAGE_SIZE}&cursor=${encodeURIComponent(nextCursor)}`
       );
-      setMembers((prev) => [...prev, ...response.data.items]);
-      setTotalMembers(response.data.total);
-      setNextCursor(response.data.next_cursor);
+      if (requestGeneration !== listingGeneration.current || requestWorkspaceId !== workspaceId) return;
+      if (response.data.total !== totalMembers) {
+        setLoadingMore(false);
+        await fetchMembers();
+        return;
+      }
+      const page = Array.isArray(response.data)
+        ? { items: response.data, total: response.data.length, next_cursor: null }
+        : response.data;
+      setMembers((prev) => [...prev, ...page.items]);
+      setTotalMembers(page.total);
+      setNextCursor(page.next_cursor);
     } catch (err) {
-      toast.error(parseApiError(err, 'Failed to load more members.'));
+      if (requestGeneration === listingGeneration.current) {
+        toast.error(parseApiError(err, 'Failed to load more members.'));
+      }
     } finally {
-      setLoadingMore(false);
+      if (requestGeneration === listingGeneration.current) setLoadingMore(false);
     }
   };
 

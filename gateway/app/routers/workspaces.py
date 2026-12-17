@@ -131,8 +131,10 @@ def _decode_member_cursor(cursor: str) -> tuple[str, str, uuid.UUID]:
             raise ValueError("Invalid cursor email")
         if kind not in {"m", "i"}:
             raise ValueError("Unknown cursor kind")
+        if not isinstance(item_id, str):
+            raise ValueError("Invalid cursor id")
         return email, kind, uuid.UUID(item_id)
-    except (KeyError, TypeError, ValueError, UnicodeDecodeError, binascii.Error):
+    except (AttributeError, KeyError, TypeError, ValueError, UnicodeDecodeError, binascii.Error):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Invalid member listing cursor.",
@@ -388,8 +390,9 @@ def list_members(
 
     pagination_requested = limit is not None or cursor is not None
     page_size = limit or 100
-    member_email = func.lower(User.email)
-    invite_email = func.lower(WorkspaceInvite.email)
+    email_collation = "C" if db.get_bind().dialect.name == "postgresql" else "binary"
+    member_email = func.lower(User.email).collate(email_collation)
+    invite_email = func.lower(WorkspaceInvite.email).collate(email_collation)
     membership_query = (
         db.query(Membership)
         .join(Membership.user)

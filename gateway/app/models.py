@@ -84,6 +84,7 @@ class User(Base):
     plot_removal_started_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
+        Index("ix_users_email_lower", func.lower(email)),
         Index("ix_users_username_lower", func.lower(username), unique=True),
     )
 
@@ -187,6 +188,7 @@ class WorkspaceInvite(Base):
     __table_args__ = (
         UniqueConstraint("workspace_id", "email", name="uq_workspace_invites_workspace_email"),
         Index("ix_workspace_invites_workspace_id", "workspace_id", "id"),
+        Index("ix_workspace_invites_workspace_email_lower", "workspace_id", func.lower(email), "id"),
     )
     workspace = relationship("Workspace")
 
