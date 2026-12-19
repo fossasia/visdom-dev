@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { Check, RefreshCw, X } from 'lucide-react';
 import { useAuth, api } from '../context/AuthContext';
@@ -8,6 +8,7 @@ import { resolvePostAuthTarget, redirectAfterAuth } from '../utils/helpers';
 import usePageTitle from '../hooks/usePageTitle';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,30}$/;
+const USERNAME_AVAILABILITY_TIMEOUT_MS = 5000;
 
 const Register = () => {
   usePageTitle('Create account');
@@ -24,6 +25,7 @@ const Register = () => {
   const [customUsername, setCustomUsername] = useState('');
   const [usernameAvailable, setUsernameAvailable] = useState(null); // null | true | false
   const [checkingUsername, setCheckingUsername] = useState(false);
+  const [usernameCheckError, setUsernameCheckError] = useState(false);
 
   const { register, login } = useAuth();
   const navigate = useNavigate();
@@ -47,32 +49,81 @@ const Register = () => {
 fetchSuggestion();
   }, []);
 
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef(null);
+
+  const abortActiveCheck = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  };
+
+  const checkCustomUsername = useCallback(async (uname) => {
+    if (!uname || !USERNAME_PATTERN.test(uname)) return;
+    abortActiveCheck();
+    const requestId = ++requestIdRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setCheckingUsername(true);
+    setUsernameCheckError(false);
+    const timer = setTimeout(() => controller.abort(), USERNAME_AVAILABILITY_TIMEOUT_MS);
+    try {
+      const response = await api.get('/auth/username-availability', {
+        params: { username: uname },
+        signal: controller.signal,
+      });
+      if (requestIdRef.current !== requestId) return;
+      setUsernameAvailable(response.data.available);
+      setUsernameCheckError(false);
+    } catch (err) { // eslint-disable-line no-unused-vars
+      if (requestIdRef.current !== requestId) return;
+      setUsernameAvailable(null);
+      setUsernameCheckError(true);
+    } finally {
+      clearTimeout(timer);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (requestIdRef.current === requestId) {
+        setCheckingUsername(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
+    const requestId = ++requestIdRef.current;
+    abortActiveCheck();
+
     if (usernameMode !== 'custom' || !customUsername) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCheckingUsername(false);
       setUsernameAvailable(null);
-      return;
+      setUsernameCheckError(false);
+      return undefined;
     }
 
     if (!USERNAME_PATTERN.test(customUsername)) {
+      setCheckingUsername(false);
       setUsernameAvailable(false);
-      return;
+      setUsernameCheckError(false);
+      return undefined;
     }
 
     setCheckingUsername(true);
-    const timeout = setTimeout(async () => {
-      try {
-        const response = await api.get('/auth/username-availability', { params: { username: customUsername } });
-        setUsernameAvailable(response.data.available);
-      } catch (err) { // eslint-disable-line no-unused-vars
-        setUsernameAvailable(null);
-      } finally {
-        setCheckingUsername(false);
-      }
+    setUsernameCheckError(false);
+    const timeout = setTimeout(() => {
+      if (requestIdRef.current !== requestId) return;
+      checkCustomUsername(customUsername);
     }, 400);
 
-    return () => clearTimeout(timeout);
-  }, [customUsername, usernameMode]);
+    return () => {
+      clearTimeout(timeout);
+      requestIdRef.current += 1;
+      abortActiveCheck();
+    };
+  }, [customUsername, usernameMode, checkCustomUsername]);
 
   const handleEmailBlur = () => {
     if (usernameMode === 'auto' && email.includes('@')) {
@@ -261,15 +312,35 @@ fetchSuggestion();
                       </span>
                     ) : checkingUsername ? (
                       <span style={{ color: 'var(--text-muted)' }}>Checking availability...</span>
-                    ) : usernameAvailable ? (
+                    ) : usernameCheckError ? (
+                      <span style={{ color: 'var(--danger-bg)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span>Could not check availability.</span>
+                        <button
+                          type="button"
+                          onClick={() => checkCustomUsername(customUsername)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: '#3b5998',
+                            textDecoration: 'underline',
+                            cursor: 'pointer',
+                            padding: 0,
+                            fontSize: '12px',
+                            fontWeight: '600',
+                          }}
+                        >
+                          Retry
+                        </button>
+                      </span>
+                    ) : usernameAvailable === true ? (
                       <span style={{ color: 'var(--success-bg)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <Check size={12} /> Available
                       </span>
-                    ) : (
+                    ) : usernameAvailable === false ? (
                       <span style={{ color: 'var(--danger-bg)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <X size={12} /> Already taken
                       </span>
-                    )}
+                    ) : null}
                   </div>
                 )}
               </>

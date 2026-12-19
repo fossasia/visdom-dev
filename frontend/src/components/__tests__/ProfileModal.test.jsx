@@ -132,6 +132,7 @@ describe('ProfileModal', () => {
       await act(() => vi.advanceTimersByTimeAsync(1));
       expect(mocks.api.get).toHaveBeenCalledExactlyOnceWith('/auth/username-availability', {
         params: { username: 'alice_new' },
+        signal: expect.any(AbortSignal),
       });
       expect(screen.getByText('Available')).toBeInTheDocument();
 
@@ -162,6 +163,83 @@ describe('ProfileModal', () => {
 
       expect(screen.getByRole('button', { name: 'Save Username' })).toBeDisabled();
       expect(mocks.api.patch).not.toHaveBeenCalled();
+    });
+
+    it('displays error and allows retry when availability check fails (#58)', async () => {
+      const user = userEvent.setup();
+      mocks.api.get.mockRejectedValue(new Error('offline'));
+      renderProfile();
+
+      await enterUsername(user, 'alice_new');
+      expect(await screen.findByText('Could not check availability.')).toBeInTheDocument();
+      expect(screen.queryByText('Already taken')).not.toBeInTheDocument();
+
+      const retryBtn = screen.getByRole('button', { name: 'Retry' });
+      expect(retryBtn).toBeInTheDocument();
+
+      mocks.api.get.mockResolvedValueOnce({ data: { available: true } });
+      await user.click(retryBtn);
+
+      expect(await screen.findByText('Available')).toBeInTheDocument();
+      expect(screen.queryByText('Could not check availability.')).not.toBeInTheDocument();
+    });
+
+    it('aborts in-flight check and resets checking state on early return or unmount', async () => {
+      vi.useFakeTimers();
+      let capturedSignal;
+      mocks.api.get.mockImplementation((_url, { signal }) => {
+        capturedSignal = signal;
+        return new Promise(() => {});
+      });
+
+      const { unmount } = render(<ProfileModal onClose={vi.fn()} />);
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice_new' } });
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      expect(capturedSignal.aborted).toBe(false);
+
+      // Revert to unchanged username during in-flight check
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice' } });
+      expect(capturedSignal.aborted).toBe(true);
+      expect(screen.queryByText('Checking availability...')).not.toBeInTheDocument();
+
+      // Start another in-flight check, then unmount
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice_next' } });
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      expect(capturedSignal.aborted).toBe(false);
+
+      unmount();
+      expect(capturedSignal.aborted).toBe(true);
+    });
+
+    it('ignores stale response on A -> B -> A edits during debounce window', async () => {
+      vi.useFakeTimers();
+      let resolveFirst;
+      mocks.api.get
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+        .mockResolvedValueOnce({ data: { available: false } });
+
+      render(<ProfileModal onClose={vi.fn()} />);
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice_new' } });
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      expect(mocks.api.get).toHaveBeenCalledTimes(1);
+
+      // Quickly edit A -> B -> A within debounce window
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice_new1' } });
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'alice_new' } });
+
+      // Stale first request resolves while new debounce is still pending
+      await act(async () => resolveFirst({ data: { available: true } }));
+
+      expect(screen.getByText('Checking availability...')).toBeInTheDocument();
+      expect(screen.queryByText('Available')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save Username' })).toBeDisabled();
+
+      // Fresh check runs after 400ms and reports Already taken
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      expect(mocks.api.get).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Already taken')).toBeInTheDocument();
     });
 
     it('disables saving while the username update is pending', async () => {

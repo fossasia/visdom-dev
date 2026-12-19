@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { api, useAuth } from '../context/AuthContext';
 import { useToast } from './toast/useToast';
@@ -10,6 +10,7 @@ import PasswordInput from './PasswordInput';
 import { formatJoined, formatLastSignIn, planName } from '../utils/profileDetails';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,30}$/;
+const USERNAME_AVAILABILITY_TIMEOUT_MS = 5000;
 
 const ProfileModal = ({ onClose }) => {
   const { user, setUser, setAccessToken } = useAuth();
@@ -17,6 +18,7 @@ const ProfileModal = ({ onClose }) => {
   const [username, setUsername] = useState(user?.username || '');
   const [usernameAvailable, setUsernameAvailable] = useState(null);
   const [checkingUsername, setCheckingUsername] = useState(false);
+  const [usernameCheckError, setUsernameCheckError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -30,32 +32,84 @@ const ProfileModal = ({ onClose }) => {
   const joined = formatJoined(user?.created_at);
   const lastSignIn = formatLastSignIn(user?.last_login_at);
 
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef(null);
+
+  const abortActiveCheck = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  };
+
+  const checkUsernameAvailability = useCallback(
+    async (uname) => {
+      if (!uname || !USERNAME_PATTERN.test(uname) || uname === user?.username) return;
+      abortActiveCheck();
+      const requestId = ++requestIdRef.current;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setCheckingUsername(true);
+      setUsernameCheckError(false);
+      const timer = setTimeout(() => controller.abort(), USERNAME_AVAILABILITY_TIMEOUT_MS);
+      try {
+        const response = await api.get('/auth/username-availability', {
+          params: { username: uname },
+          signal: controller.signal,
+        });
+        if (requestIdRef.current !== requestId) return;
+        setUsernameAvailable(response.data.available);
+        setUsernameCheckError(false);
+      } catch (err) { // eslint-disable-line no-unused-vars
+        if (requestIdRef.current !== requestId) return;
+        setUsernameAvailable(null);
+        setUsernameCheckError(true);
+      } finally {
+        clearTimeout(timer);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        if (requestIdRef.current === requestId) {
+          setCheckingUsername(false);
+        }
+      }
+    },
+    [user?.username]
+  );
+
   useEffect(() => {
+    const requestId = ++requestIdRef.current;
+    abortActiveCheck();
+
     if (isUnchanged || !username) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCheckingUsername(false);
       setUsernameAvailable(null);
-      return;
+      setUsernameCheckError(false);
+      return undefined;
     }
 
     if (!USERNAME_PATTERN.test(username)) {
+      setCheckingUsername(false);
       setUsernameAvailable(false);
-      return;
+      setUsernameCheckError(false);
+      return undefined;
     }
 
     setCheckingUsername(true);
-    const timeout = setTimeout(async () => {
-      try {
-        const response = await api.get('/auth/username-availability', { params: { username } });
-        setUsernameAvailable(response.data.available);
-      } catch (err) { // eslint-disable-line no-unused-vars
-        setUsernameAvailable(null);
-      } finally {
-        setCheckingUsername(false);
-      }
+    setUsernameCheckError(false);
+    const timeout = setTimeout(() => {
+      if (requestIdRef.current !== requestId) return;
+      checkUsernameAvailability(username);
     }, 400);
 
-    return () => clearTimeout(timeout);
-  }, [username, isUnchanged]);
+    return () => {
+      clearTimeout(timeout);
+      requestIdRef.current += 1;
+      abortActiveCheck();
+    };
+  }, [username, isUnchanged, checkUsernameAvailability]);
 
   const canSubmit = !isUnchanged && USERNAME_PATTERN.test(username) && usernameAvailable === true;
 
@@ -166,15 +220,35 @@ const ProfileModal = ({ onClose }) => {
                 </span>
               ) : checkingUsername ? (
                 <span style={{ color: 'var(--text-muted)' }}>Checking availability...</span>
-              ) : usernameAvailable ? (
+              ) : usernameCheckError ? (
+                <span style={{ color: 'var(--danger-bg)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span>Could not check availability.</span>
+                  <button
+                    type="button"
+                    onClick={() => checkUsernameAvailability(username)}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--vc-blue, #3b5998)',
+                      textDecoration: 'underline',
+                      cursor: 'pointer',
+                      padding: 0,
+                      fontSize: '12px',
+                      fontWeight: '600',
+                    }}
+                  >
+                    Retry
+                  </button>
+                </span>
+              ) : usernameAvailable === true ? (
                 <span style={{ color: 'var(--success-bg)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <Check size={12} /> Available
                 </span>
-              ) : (
+              ) : usernameAvailable === false ? (
                 <span style={{ color: 'var(--danger-bg)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <X size={12} /> Already taken
                 </span>
-              )}
+              ) : null}
             </div>
           )}
         </div>
