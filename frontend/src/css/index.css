@@ -217,27 +217,113 @@ body {
 
 /* Sidebar */
 .gc-sidebar {
-  width: 240px;
+  --panel-width: 240px;
+  --rail-width: 56px;
+  --reserved: var(--panel-width);
+  --visible: var(--reserved);
+  --labels: 1;
+  --delay: 0ms;
+  --slide: 190ms cubic-bezier(.2, 0, 0, 1) var(--delay);
+  /* A hover preview grows over the page. Only pinning changes its layout. */
+  width: var(--visible);
+  margin-inline-end: calc(var(--reserved) - var(--visible));
+  transition: width var(--slide), margin-inline-end var(--slide), box-shadow var(--slide);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   background: var(--vc-navy);
   color: var(--vc-text-on-navy);
   position: sticky;
+  z-index: 20;
   top: 0;
   height: 100vh;
-  padding: 18px 14px;
+  height: 100dvh;
+  padding: 14px 10px 18px;
   box-sizing: border-box;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
+.gc-sidebar[data-pinned="false"] {
+  --reserved: var(--rail-width);
+  --labels: 0;
+}
+
+.gc-sidebar[data-pinned="false"][data-dismissed="false"]:has(:focus-visible) {
+  --visible: var(--panel-width);
+  --labels: 1;
+  box-shadow: 4px 0 14px rgb(0 0 0 / 16%);
+}
+
+@media (hover: hover) {
+  .gc-sidebar[data-pinned="false"][data-dismissed="false"]:hover:not(:has(:focus-visible)) {
+    --visible: var(--panel-width);
+    --labels: 1;
+    --delay: 150ms;
+    box-shadow: 4px 0 14px rgb(0 0 0 / 16%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gc-sidebar { --slide: 0s; }
+}
+
+.gc-sidebar-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gc-sidebar-pin {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--vc-radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* Swapping the icon under the pointer must not trigger a second entry. */
+.gc-sidebar-pin svg { pointer-events: none; }
+.gc-sidebar-pin:hover { background: rgb(255 255 255 / 14%); }
+
+.gc-sidebar :focus-visible {
+  outline: 2px solid var(--vc-text-on-navy);
+  outline-offset: -2px;
+}
+
 .gc-logo {
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-weight: 700;
   font-size: 17px;
   letter-spacing: -0.5px;
-  color: #ffffff;
+  color: var(--vc-text-on-navy);
   text-decoration: none;
-  padding: 0 6px;
+}
+
+.gc-logo img { border-radius: var(--vc-radius-sm); }
+
+.gc-sidebar :is(.gc-logo, .gc-tab span, .gc-ws-trigger-label, .gc-ws-trigger svg:last-child, .gc-sidebar-footer span) {
+  opacity: var(--labels);
+  white-space: nowrap;
+  transition: opacity var(--slide);
+}
+
+.gc-sidebar :is(svg, img) { flex-shrink: 0; }
+.gc-sidebar :is(.gc-tab, .gc-ws-trigger, .gc-sidebar-footer > *) { overflow: hidden; }
+.gc-sidebar .gc-sidebar-user-btn { padding: 8px 10px; }
+.gc-sidebar .gc-sidebar-footer .gc-btn {
+  justify-content: flex-start;
+  padding-inline: 9px;
+  gap: 9px;
+  font-size: 12px;
 }
 
 .gc-sidebar-nav {
@@ -304,6 +390,7 @@ body {
 
 .gc-main {
   flex: 1;
+  min-width: 0;
   padding: 28px 32px 48px;
   max-width: 1120px;
   width: 100%;
@@ -454,6 +541,28 @@ body {
 .gc-tab.active {
   color: #ffffff;
   background: var(--vc-blue);
+}
+
+@media (max-width: 600px) {
+  .gc-shell { flex-wrap: wrap; }
+  .gc-main { padding: 16px; }
+  .gc-sidebar[data-pinned="true"] {
+    --panel-width: 100%;
+    position: static;
+    height: auto;
+  }
+
+  .gc-sidebar[data-pinned="true"] .gc-sidebar-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 12px;
+  }
+
+  .gc-sidebar[data-pinned="true"] .gc-tab-viz {
+    grid-column: 1 / -1;
+    margin-top: 0;
+    padding-top: 9px;
+  }
 }
 
 .gc-tab-viz {
