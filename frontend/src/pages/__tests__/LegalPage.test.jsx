@@ -28,15 +28,16 @@ const LocationSpy = () => {
 
 describe('LegalPage', () => {
   it('renders the title, updated date, and all sections', () => {
+    const expectedUpdate = typeof UPDATED === 'string'?UPDATED:UPDATED.Privacy;
     render(
       <MemoryRouter initialEntries={['/privacy']}>
-        <LegalPage title="Privacy Policy" sections={sampleSections} />
+        <LegalPage title="Privacy" sections={sampleSections} />
       </MemoryRouter>
     );
 
-    expect(document.title).toContain('Privacy Policy');
-    expect(screen.getByRole('heading', { level: 1, name: 'Privacy Policy' })).toBeInTheDocument();
-    expect(screen.getByText(`Last updated ${UPDATED}`)).toBeInTheDocument();
+    expect(document.title).toBe('Privacy · Visdom');
+    expect(screen.getByRole('heading', { level: 1, name: 'Privacy' })).toBeInTheDocument();
+    expect(screen.getByText(`Last updated ${expectedUpdate}`)).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2, name: 'Overview' })).toBeInTheDocument();
     expect(screen.getByText('First paragraph of policy.')).toBeInTheDocument();
     expect(screen.getByText('Second paragraph of policy.')).toBeInTheDocument();
@@ -47,7 +48,7 @@ describe('LegalPage', () => {
   it('preserves query parameters on back, privacy, and cookies links', () => {
     render(
       <MemoryRouter initialEntries={['/privacy?invite=abc&next=%2Fws']}>
-        <LegalPage title="Privacy Policy" sections={sampleSections} />
+        <LegalPage title="Privacy" sections={sampleSections} />
       </MemoryRouter>
     );
 
@@ -65,7 +66,12 @@ describe('LegalPage', () => {
     );
   });
 
-  it('forwards location.state.from when navigating via links', () => {
+ it.each([
+  ['Back to sign in', '/login'],
+  ['Privacy', '/privacy'],
+  ['Cookies', '/cookies'],
+])('forwards location.state.from when clicking %s', (linkName, expectedPath) => {
+
     const returnTo = { pathname: '/share/xyz', search: '?token=1' };
 
     render(
@@ -75,7 +81,12 @@ describe('LegalPage', () => {
         <Routes>
           <Route
             path="/privacy"
-            element={<LegalPage title="Privacy Policy" sections={sampleSections} />}
+            element={
+              <>
+            <LegalPage title="Privacy" sections={sampleSections} />
+            <LocationSpy/>
+            </>
+            }
           />
           <Route path="/login" element={<LocationSpy />} />
           <Route path="/cookies" element={<LocationSpy />} />
@@ -83,9 +94,10 @@ describe('LegalPage', () => {
       </MemoryRouter>
     );
 
-    fireEvent.click(screen.getByRole('link', { name: 'Cookies' }));
-    expect(screen.getByTestId('location-spy')).toHaveTextContent(
-      `/cookies?src=login|${JSON.stringify({ from: returnTo })}`
-    );
+fireEvent.click(screen.getByRole('link', { name: linkName }));
+expect(screen.getByTestId('location-spy')).toHaveTextContent(
+  `${expectedPath}?src=login|${JSON.stringify({ from: returnTo })}`
+);
+
   });
 });
