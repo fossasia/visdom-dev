@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { AuthProvider } from './context/AuthContext';
 import { ConfirmProvider } from './context/ConfirmContext';
 import ToastContainer from './components/toast/ToastContainer';
+import './css/tokens.css';
 import './css/index.css';
 import './css/workspaces.css';
 import './css/toast.css';

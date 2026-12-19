@@ -47,7 +47,7 @@ const ResetPassword = () => {
   if (!token || refused) {
     return (
       <AuthShell subtitle="Reset your password">
-        <p style={{ fontSize: '13px', lineHeight: 1.5, color: 'var(--text-secondary)', margin: 0 }}>
+        <p style={{ fontSize: '13px', lineHeight: 1.5, color: 'var(--vis-text-muted)', margin: 0 }}>
           This reset link is invalid or has expired. Links work once, for an hour after they are sent.
         </p>
         <AuthNote>
@@ -67,10 +67,13 @@ const ResetPassword = () => {
             required
             autoFocus
             autoComplete="new-password"
-            placeholder={`Minimum ${MIN_LENGTH} characters`}
+            aria-describedby="reset-password-hint"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
+          <p id="reset-password-hint" className="auth-hint">
+            At least {MIN_LENGTH} characters, or 12 for staff.
+          </p>
         </div>
         <div>
           <AuthLabel htmlFor="reset-confirm">Confirm Password</AuthLabel>

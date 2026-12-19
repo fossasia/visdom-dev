@@ -6,7 +6,7 @@ export const CONTROLLER = {
   email: 'office@fossasia.org',
 };
 
-export const UPDATED = '23 October 2026';
+export const UPDATED = { Privacy: '16 December 2026', Cookies: '23 October 2026' };
 
 export const PRIVACY = [
   {
@@ -39,7 +39,7 @@ export const PRIVACY = [
     heading: 'Where it is kept',
     body: [
       'The service runs on Oracle Cloud Infrastructure in Mumbai, India. Backups are copied to Amazon Web Services, also in Mumbai, India.',
-      'So although the organisation is registered in Singapore, your data is stored in India. If you are in the EU or UK, this means your data is transferred outside those regions.',
+      'If you are in the EU or UK, this means your data is transferred outside those regions. Google may process service emails in other countries.',
     ],
   },
   {
@@ -55,11 +55,12 @@ export const PRIVACY = [
   },
   {
     heading: 'Who else is involved',
+    reference: { href: 'https://policies.google.com/privacy', label: 'Google’s privacy policy' },
     body: [
       'Oracle Cloud Infrastructure hosts the service. Amazon Web Services stores the backups. Cloudflare answers DNS for the visdom.dev name.',
-      'When email is switched on, an email provider will deliver messages such as password resets and invitations. This page will name it before that happens.',
       'Stripe takes payment for paid plans. It receives your email address and the payment details you enter in its payment form.',
-      'None of them are given your data for their own purposes, except that Stripe keeps payment records and checks payments for fraud, as a payment provider must.',
+      'We do not give these providers your data for their own purposes, except that Stripe keeps payment records and checks payments for fraud.',
+      'We use Gmail to send password resets, workspace invitations and account notices. Google receives the recipient’s email address and the message. This can include a reset or invitation link, workspace and environment names, or the labels you give API keys.',
     ],
   },
   {

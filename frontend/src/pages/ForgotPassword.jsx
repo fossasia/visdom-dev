@@ -8,7 +8,7 @@ import { apiErrorText } from '../utils/authLinks';
 import { supportHref } from '../utils/supportContact';
 import usePageTitle from '../hooks/usePageTitle';
 
-const MESSAGE = { fontSize: '13px', lineHeight: 1.5, color: 'var(--text-secondary)', margin: 0 };
+const MESSAGE = { fontSize: '13px', lineHeight: 1.5, color: 'var(--vis-text-muted)', margin: 0 };
 
 const ForgotPassword = () => {
   usePageTitle('Forgot password');
@@ -38,18 +38,15 @@ const ForgotPassword = () => {
     </AuthNote>
   );
 
+  const help = supportHref(outcome?.support_contact, 'Password reset');
+  const contact = help && <AuthLink href={help}>Contact support</AuthLink>;
+
   if (outcome && !outcome.email_enabled) {
-    const help = supportHref(outcome.support_contact, 'Password reset');
     return (
       <AuthShell subtitle="Reset your password">
-        <p style={MESSAGE}>
-          This server cannot send email yet, so a reset link cannot be sent.{' '}
-          {help ? (
-            <AuthLink href={help}>Contact support</AuthLink>
-          ) : (
-            'Ask whoever runs this server'
-          )}{' '}
-          to get back into your account.
+        <p style={MESSAGE} role="status">
+          This server cannot send reset emails.
+          {contact && <> {contact} for help getting back into your account.</>}
         </p>
         {backToSignIn}
       </AuthShell>
@@ -57,21 +54,17 @@ const ForgotPassword = () => {
   }
 
   if (outcome) {
-    const help = supportHref(outcome.support_contact, 'Password reset');
     return (
       <AuthShell subtitle="Check your inbox">
-        <p style={MESSAGE}>
-          If <strong>{email.trim()}</strong> has an account, a link to choose a new password is on its way.
-          It works once, for the next hour.
+        <p style={MESSAGE} role="status">
+          If an account exists for <strong>{email.trim()}</strong>, look for a reset link in your inbox
+          or spam folder. The link works once and expires in one hour.
         </p>
         <AuthNote>
-          Nothing arrived?{' '}
-          <AuthTextButton onClick={() => setOutcome(null)}>Send another</AuthTextButton>
-          {help && (
-            <>
-              {' '}or <AuthLink href={help}>contact support</AuthLink>
-            </>
-          )}
+          <span className="auth-actions">
+            <AuthTextButton onClick={() => setOutcome(null)}>Request another link</AuthTextButton>
+            {contact}
+          </span>
         </AuthNote>
         {backToSignIn}
       </AuthShell>
@@ -81,7 +74,7 @@ const ForgotPassword = () => {
   return (
     <AuthShell subtitle="Reset your password">
       <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        <p style={MESSAGE}>Enter the email you signed up with and we will send you a link to choose a new password.</p>
+        <p style={MESSAGE}>Enter your account email to request a one-time link to choose a new password.</p>
         <div>
           <AuthLabel htmlFor="forgot-email">Email Address</AuthLabel>
           <input
