@@ -37,7 +37,7 @@ def test_standing_stopped_just_past_allowance_by_fraction(db_session):
                 False,
                 "last ran 5 minutes ago",
     )
-    
+
 
 def test_standing_allowance_scales_with_interval(db_session):
     now = utcnow()
