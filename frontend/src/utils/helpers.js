@@ -7,12 +7,17 @@ export const ROLE_BADGE = {
 };
 
 export const parseApiError = (err, defaultMsg = 'An error occurred.') => {
-  const detail = err.response?.data?.detail;
-  if (typeof detail === 'string') {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) {
     return detail;
   }
-  if (Array.isArray(detail)) {
-    return detail.map((d) => d.msg).join(', ');
+  if (Array.isArray(detail) && detail.length > 0) {
+    return (
+      detail
+        .map((d) => (typeof d?.msg === 'string' ? d.msg.trim() : ''))
+        .filter(Boolean)
+        .join(', ') || defaultMsg
+    );
   }
   return defaultMsg;
 };
@@ -28,12 +33,12 @@ const isAdminPath = (path) => path === '/admin' || path.startsWith('/admin/');
 export const isAdminTarget = (target) => isAdminPath((localTarget(target) ?? '').split(/[?#]/)[0]);
 
 export const resolvePostAuthTarget = (location, fallback = '/') => {
-  const next = localTarget(new URLSearchParams(location.search).get('next'));
+  const next = localTarget(new URLSearchParams(location?.search || '').get('next'));
   if (next) {
     // The browser keeps a bookmark's fragment when the server redirects to login.
-    return location.hash && !next.includes('#') ? next + location.hash : next;
+    return location?.hash && !next.includes('#') ? next + location.hash : next;
   }
-  return localTarget(location.state?.from) ?? fallback;
+  return localTarget(location?.state?.from) ?? fallback;
 };
 
 export const redirectAfterAuth = (target, navigate) => {
@@ -58,16 +63,29 @@ export const EXPIRY_PRESETS = [
 export const resolveExpiresAt = (preset, customValue) => {
   if (preset === 'none') return null;
   if (preset === 'custom') {
-    return customValue ? new Date(customValue).toISOString() : null;
+    if (!customValue) return null;
+    const date = new Date(customValue);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
   }
+  const trimmed = typeof preset === 'string' ? preset.trim() : preset;
+  const days =
+    typeof trimmed === 'number'
+      ? trimmed
+      : typeof trimmed === 'string' && /^-?\d+$/.test(trimmed)
+      ? Number(trimmed)
+      : NaN;
+  if (!Number.isInteger(days)) return null;
   const date = new Date();
-  date.setDate(date.getDate() + parseInt(preset, 10));
-  return date.toISOString();
+  date.setDate(date.getDate() + days);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 };
 
 export const describeExpiry = (expiresAt) => {
   if (!expiresAt) return { text: 'Never expires', isExpired: false };
   const date = new Date(expiresAt);
+  if (Number.isNaN(date.getTime())) {
+    return { text: 'Unknown expiration', isExpired: false };
+  }
   const isExpired = date.getTime() < Date.now();
   return {
     text: `${isExpired ? 'Expired' : 'Expires'} ${date.toLocaleDateString()}`,
