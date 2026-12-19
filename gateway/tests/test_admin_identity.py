@@ -94,3 +94,23 @@ def test_record_sign_in_ignores_non_staff(db_session):
     db_session.commit()
 
     assert db_session.query(AdminAction).count() == 0
+
+
+def test_lock_confirmed_user_rejects_trashed_user(db_session):
+    user, _ = make_staff(db_session)
+    user.trashed_at = utcnow()
+    db_session.commit()
+    assert lock_confirmed_user(db_session, user.id, user.email) is None
+
+
+def test_lock_confirmed_user_rejects_plot_removal_user(db_session):
+    user, _ = make_staff(db_session)
+    user.plot_removal_started_at = utcnow()
+    db_session.commit()
+    assert lock_confirmed_user(db_session, user.id, user.email) is None
+
+
+def test_staff_password_length_boundary(db_session):
+    user, _ = make_staff(db_session)
+    assert staff_password_too_short(db_session, user, "a" * 11) is True
+    assert staff_password_too_short(db_session, user, "a" * 12) is False
