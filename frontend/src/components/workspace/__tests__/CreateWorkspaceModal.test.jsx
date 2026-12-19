@@ -61,7 +61,7 @@ describe('CreateWorkspaceModal', () => {
       expect(slugInput).toHaveValue('vision-ai-team');
     });
 
-    it('preserves custom slug once manually modified', async () => {
+    it('preserves custom slug once manually modified and allows typing hyphens', async () => {
       const user = userEvent.setup();
       renderModal();
 
@@ -69,11 +69,41 @@ describe('CreateWorkspaceModal', () => {
       const slugInput = screen.getByPlaceholderText('nlp-labs');
 
       await user.click(slugInput);
-      await user.paste('custom-slug');
+      await user.type(slugInput, 'custom-slug');
       await user.clear(nameInput);
       await user.type(nameInput, 'New Lab Name');
 
       expect(slugInput).toHaveValue('custom-slug');
+    });
+
+    it('trims leading and trailing hyphens from custom slug on submit and rejects hyphen-only slugs', async () => {
+      const user = userEvent.setup();
+      const newWorkspace = { id: 'ws-456', name: 'My Lab', slug: 'my-lab' };
+      mocks.api.post.mockResolvedValueOnce({ data: newWorkspace });
+      renderModal();
+
+      const nameInput = screen.getByPlaceholderText('NLP Labs');
+      const slugInput = screen.getByPlaceholderText('nlp-labs');
+
+      await user.type(nameInput, 'My Lab');
+      await user.clear(slugInput);
+      await user.type(slugInput, '---');
+      await user.click(screen.getByRole('button', { name: 'Create Workspace' }));
+
+      expect(mocks.api.post).not.toHaveBeenCalled();
+      expect(slugInput).toHaveValue('');
+      expect(screen.getByText('Slug must contain at least one letter or number.')).toBeInTheDocument();
+
+      await user.type(slugInput, '-my--lab-');
+      expect(slugInput).toHaveValue('-my-lab-');
+
+      await user.click(screen.getByRole('button', { name: 'Create Workspace' }));
+
+      expect(mocks.api.post).toHaveBeenCalledWith('/workspaces', {
+        name: 'My Lab',
+        slug: 'my-lab',
+      });
+      expect(slugInput).toHaveValue('my-lab');
     });
 
     it('does not submit when fields contain only whitespace', async () => {
