@@ -6,7 +6,6 @@ import pytest
 from app.admin import bootstrap
 from app.models import AdminUser
 
-
 VALID_ROLE = next(iter(bootstrap.roles.ROLES))
 
 
