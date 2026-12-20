@@ -6,9 +6,17 @@ from app.security import MAX_PASSWORD_BYTES, get_password_hash, password_fits, v
 AUTH = "/api/v1/auth"
 WORKSPACES = "/api/v1/workspaces"
 
-AT_LIMIT = "a" * MAX_PASSWORD_BYTES
-OVER_LIMIT = "a" * (MAX_PASSWORD_BYTES + 1)
+AT_LIMIT = "a" * 72
+OVER_LIMIT = "a" * 73
 MULTIBYTE_OVER_LIMIT = "é" * 37
+
+
+def test_the_limit_is_bcrypts_72_bytes():
+    assert MAX_PASSWORD_BYTES == 72
+
+
+def test_a_lone_surrogate_does_not_fit_instead_of_crashing():
+    assert password_fits("\ud800abc") is False
 
 
 def test_the_limit_counts_bytes_not_characters():

@@ -26,7 +26,10 @@ PASSWORD_TOO_LONG_MESSAGE = (
 
 def password_fits(password: str) -> bool:
     """True when bcrypt can hash the password, which counts UTF-8 bytes rather than characters."""
-    return len(password.encode('utf-8')) <= MAX_PASSWORD_BYTES
+    try:
+        return len(password.encode('utf-8')) <= MAX_PASSWORD_BYTES
+    except UnicodeEncodeError:
+        return False
 
 
 def ensure_password_fits(password: str) -> str:
