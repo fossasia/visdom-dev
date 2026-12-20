@@ -38,7 +38,8 @@ def test_an_unhashable_password_never_matches():
 def test_registration_refuses_an_over_long_password(client, password):
     refused = client.post(f"{AUTH}/register", json={"email": "long@example.com", "password": password})
     assert refused.status_code == 422
-    assert str(MAX_PASSWORD_BYTES) in refused.text
+    message = refused.json()["detail"][0]["msg"]
+    assert message.startswith("Password must be at most 72 bytes")
 
 
 def test_registration_accepts_a_password_of_exactly_the_limit(client):

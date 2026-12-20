@@ -15,6 +15,7 @@ from typing import Any, Dict, Optional
 
 import jwt
 from bcrypt import checkpw, gensalt, hashpw
+from pydantic_core import PydanticCustomError
 
 from app.config import settings
 
@@ -35,7 +36,7 @@ def password_fits(password: str) -> bool:
 def ensure_password_fits(password: str) -> str:
     """Pydantic validator body: returns the password or raises the message shown to the user."""
     if not password_fits(password):
-        raise ValueError(PASSWORD_TOO_LONG_MESSAGE)
+        raise PydanticCustomError("password_too_long", PASSWORD_TOO_LONG_MESSAGE)
     return password
 
 
