@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -6,19 +7,33 @@ from app.admin import bootstrap
 from app.models import AdminUser
 
 
-def mock_password_prompts(monkeypatch, *passwords):
-    answers = iter(passwords)
-    monkeypatch.setattr(
-        bootstrap.getpass,
-        "getpass",
-        lambda _prompt: next(answers),
-    )
+VALID_ROLE = next(iter(bootstrap.roles.ROLES))
 
 
-def assert_admin_email_lookup(db, expected_email):
-    predicate = db.query.return_value.filter.call_args.args[0]
-    assert predicate.left.compare(AdminUser.__table__.c.email)
-    assert predicate.right.value == expected_email
+def setup_bootstrap(monkeypatch, user=None, existing_admin=None, linked_admin=None):
+    db = MagicMock()
+
+    admin_query = MagicMock()
+    linked_query = MagicMock()
+    db.query.side_effect = [admin_query, linked_query]
+
+    (
+        admin_query.filter_by.return_value
+        .with_for_update.return_value
+        .one_or_none.return_value
+    ) = existing_admin
+
+    linked_query.filter.return_value.first.return_value = linked_admin
+
+    session = MagicMock()
+    session.__enter__.return_value = db
+
+    monkeypatch.setattr(bootstrap, "SessionLocal", lambda: session)
+
+    lock_user = MagicMock(return_value=user)
+    monkeypatch.setattr(bootstrap, "lock_confirmed_user", lock_user)
+
+    return db, session, admin_query, linked_query, lock_user
 
 
 @pytest.mark.parametrize(
@@ -26,145 +41,170 @@ def assert_admin_email_lookup(db, expected_email):
     [
         [],
         ["staff@example.com"],
-        ["staff@example.com", "admin", "extra"],
+        ["staff@example.com", "user-id", "role", "extra"],
     ],
 )
 def test_main_rejects_wrong_number_of_arguments(argv, monkeypatch):
-    getpass_mock = MagicMock()
     session_factory = MagicMock()
-
-    monkeypatch.setattr(bootstrap.getpass, "getpass", getpass_mock)
     monkeypatch.setattr(bootstrap, "SessionLocal", session_factory)
 
     with pytest.raises(SystemExit, match="usage:"):
         bootstrap.main(argv)
 
-    getpass_mock.assert_not_called()
     session_factory.assert_not_called()
 
 
 def test_main_rejects_invalid_role(monkeypatch):
-    getpass_mock = MagicMock()
-    monkeypatch.setattr(bootstrap.getpass, "getpass", getpass_mock)
+    session_factory = MagicMock()
+    monkeypatch.setattr(bootstrap, "SessionLocal", session_factory)
 
     with pytest.raises(SystemExit, match="role must be one of"):
-        bootstrap.main(["staff@example.com", "invalid-role"])
-
-    getpass_mock.assert_not_called()
-
-
-def test_main_rejects_short_password(monkeypatch):
-    session_factory = MagicMock()
-    monkeypatch.setattr(bootstrap, "SessionLocal", session_factory)
-    mock_password_prompts(monkeypatch, "short")
-
-    with pytest.raises(SystemExit, match="at least 12 characters"):
-        bootstrap.main(["staff@example.com", "admin"])
+        bootstrap.main(["staff@example.com", "user-id", "invalid-role"])
 
     session_factory.assert_not_called()
 
 
-def test_main_rejects_password_confirmation_mismatch(monkeypatch):
-    session_factory = MagicMock()
-    monkeypatch.setattr(bootstrap, "SessionLocal", session_factory)
-    mock_password_prompts(
-        monkeypatch,
-        "correct-horse-battery",
-        "different-password-value",
-    )
+def test_main_rejects_unconfirmed_dashboard_account(monkeypatch):
+    db, _, _, _, lock_user = setup_bootstrap(monkeypatch, user=None)
 
-    with pytest.raises(SystemExit, match="passwords did not match"):
-        bootstrap.main(["staff@example.com", "admin"])
+    with pytest.raises(SystemExit, match="No active dashboard account"):
+        bootstrap.main(["staff@example.com", "user-id", VALID_ROLE])
 
-    session_factory.assert_not_called()
+    lock_user.assert_called_once_with(db, "user-id", "staff@example.com")
+    db.query.assert_not_called()
 
 
 def test_main_creates_new_admin_user(monkeypatch, capsys):
-    db = MagicMock()
-    db.query.return_value.filter.return_value.first.return_value = None
-    session_factory = MagicMock(return_value=db)
-    hash_password = MagicMock(return_value="hashed-password")
+    user = SimpleNamespace(id="dashboard-user-id")
+    db, _, admin_query, _, lock_user = setup_bootstrap(monkeypatch, user=user)
 
-    monkeypatch.setattr(bootstrap, "SessionLocal", session_factory)
-    monkeypatch.setattr(bootstrap, "get_password_hash", hash_password)
-    mock_password_prompts(
-        monkeypatch,
-        "correct-horse-battery",
-        "correct-horse-battery",
-    )
+    bootstrap.main(["  NEW@EXAMPLE.COM ", user.id, VALID_ROLE])
 
-    bootstrap.main(["  NEW@EXAMPLE.COM ", " admin "])
-
-    db.query.assert_called_once_with(AdminUser)
-    assert_admin_email_lookup(db, "new@example.com")
+    lock_user.assert_called_once_with(db, user.id, "new@example.com")
+    admin_query.filter_by.assert_called_once_with(email="new@example.com")
 
     created_admin = db.add.call_args.args[0]
-
     assert isinstance(created_admin, AdminUser)
     assert created_admin.email == "new@example.com"
-    assert created_admin.role == "admin"
-    assert created_admin.password_hash == "hashed-password"
+    assert created_admin.role == VALID_ROLE
+    assert created_admin.user_id == user.id
 
-    hash_password.assert_called_once_with("correct-horse-battery")
     db.commit.assert_called_once()
-    db.close.assert_called_once()
-
-    assert capsys.readouterr().out.strip() == "created new@example.com as admin"
+    assert capsys.readouterr().out == (
+        f"Linked new@example.com as {VALID_ROLE}.\n"
+    )
 
 
 def test_main_updates_existing_admin_user(monkeypatch, capsys):
+    user = SimpleNamespace(id="dashboard-user-id")
     existing_admin = AdminUser(
         email="staff@example.com",
         role="support",
-        password_hash="old-hash",
         is_active=False,
     )
-    db = MagicMock()
-    db.query.return_value.filter.return_value.first.return_value = existing_admin
 
-    session_factory = MagicMock(return_value=db)
-    hash_password = MagicMock(return_value="new-hash")
-
-    monkeypatch.setattr(bootstrap, "SessionLocal", session_factory)
-    monkeypatch.setattr(bootstrap, "get_password_hash", hash_password)
-    mock_password_prompts(
+    db, _, _, _, _ = setup_bootstrap(
         monkeypatch,
-        "new-secure-password",
-        "new-secure-password",
+        user=user,
+        existing_admin=existing_admin,
     )
 
-    bootstrap.main(["STAFF@EXAMPLE.COM", " superadmin "])
-    assert_admin_email_lookup(db, "staff@example.com")
+    bootstrap.main(["staff@example.com", user.id, VALID_ROLE])
 
-    assert existing_admin.role == "superadmin"
-    assert existing_admin.password_hash == "new-hash"
+    assert existing_admin.user_id == user.id
+    assert existing_admin.role == VALID_ROLE
     assert existing_admin.is_active is True
 
     db.add.assert_not_called()
-    hash_password.assert_called_once_with("new-secure-password")
     db.commit.assert_called_once()
-    db.close.assert_called_once()
+    assert capsys.readouterr().out == (
+        f"Linked staff@example.com as {VALID_ROLE}.\n"
+    )
 
-    assert capsys.readouterr().out.strip() == "updated staff@example.com as superadmin"
+
+def test_main_preserves_existing_role_when_role_is_omitted(monkeypatch):
+    user = SimpleNamespace(id="dashboard-user-id")
+    existing_admin = AdminUser(
+        email="staff@example.com",
+        role="support",
+        is_active=False,
+    )
+
+    db, _, _, _, _ = setup_bootstrap(
+        monkeypatch,
+        user=user,
+        existing_admin=existing_admin,
+    )
+
+    bootstrap.main(["staff@example.com", user.id])
+
+    assert existing_admin.user_id == user.id
+    assert existing_admin.role == "support"
+    assert existing_admin.is_active is False
+    db.commit.assert_called_once()
+
+
+def test_main_requires_role_for_new_admin_user(monkeypatch):
+    user = SimpleNamespace(id="dashboard-user-id")
+    db, _, _, linked_query, _ = setup_bootstrap(monkeypatch, user=user)
+
+    with pytest.raises(SystemExit, match="Choose a role"):
+        bootstrap.main(["new@example.com", user.id])
+
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+    linked_query.filter.assert_not_called()
+
+
+def test_main_rejects_admin_linked_to_another_dashboard_account(monkeypatch):
+    user = SimpleNamespace(id="dashboard-user-id")
+    existing_admin = AdminUser(
+        email="staff@example.com",
+        role="support",
+    )
+    existing_admin.user_id = "another-dashboard-user-id"
+
+    db, _, _, linked_query, _ = setup_bootstrap(
+        monkeypatch,
+        user=user,
+        existing_admin=existing_admin,
+    )
+
+    with pytest.raises(SystemExit, match="already belongs to another dashboard account"):
+        bootstrap.main(["staff@example.com", user.id, VALID_ROLE])
+
+    linked_query.filter.assert_not_called()
+    db.commit.assert_not_called()
+
+
+def test_main_rejects_dashboard_account_already_linked_to_another_staff_record(
+    monkeypatch,
+):
+    user = SimpleNamespace(id="dashboard-user-id")
+    another_staff = SimpleNamespace(email="another@example.com")
+
+    db, _, _, _, _ = setup_bootstrap(
+        monkeypatch,
+        user=user,
+        linked_admin=another_staff,
+    )
+
+    with pytest.raises(SystemExit, match="already linked to another staff record"):
+        bootstrap.main(["new@example.com", user.id, VALID_ROLE])
+
+    db.add.assert_called_once()
+    db.commit.assert_not_called()
 
 
 def test_main_closes_database_session_when_commit_fails(monkeypatch):
-    db = MagicMock()
-    db.commit.side_effect = RuntimeError("database unavailable")
+    user = SimpleNamespace(id="dashboard-user-id")
+    _, session, _, _, _ = setup_bootstrap(monkeypatch, user=user)
 
-    monkeypatch.setattr(bootstrap, "SessionLocal", lambda: db)
-    monkeypatch.setattr(
-        bootstrap,
-        "get_password_hash",
-        lambda _password: "hashed-password",
-    )
-    mock_password_prompts(
-        monkeypatch,
-        "correct-horse-battery",
-        "correct-horse-battery",
+    session.__enter__.return_value.commit.side_effect = RuntimeError(
+        "database unavailable"
     )
 
     with pytest.raises(RuntimeError, match="database unavailable"):
-        bootstrap.main(["staff@example.com", "admin"])
+        bootstrap.main(["new@example.com", user.id, VALID_ROLE])
 
-    db.close.assert_called_once()
+    session.__exit__.assert_called_once()
