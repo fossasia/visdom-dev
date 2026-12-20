@@ -27,19 +27,32 @@ INDEXES = (
 
 _INDEX_STATE_SQL = sa.text(
     """
-    SELECT t.relname, i.indisvalid, i.indisready
+    SELECT
+        t.relname,
+        i.indisvalid,
+        i.indisready,
+        i.indpred IS NOT NULL AS is_partial,
+        ARRAY(
+            SELECT a.attname::text
+            FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+            JOIN pg_attribute a
+              ON a.attrelid = t.oid
+             AND a.attnum = k.attnum
+            WHERE k.ord <= i.indnkeyatts
+            ORDER BY k.ord
+        ) AS column_names
     FROM pg_class c
     JOIN pg_index i ON i.indexrelid = c.oid
     JOIN pg_class t ON t.oid = i.indrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relname = :name
-      AND n.nspname = current_schema()
+      AND n.oid = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass(:table))
     """
 )
 
 
-def _index_state(bind, name: str):
-    return bind.execute(_INDEX_STATE_SQL, {"name": name}).one_or_none()
+def _index_state(bind, name: str, table: str):
+    return bind.execute(_INDEX_STATE_SQL, {"name": name, "table": table}).one_or_none()
 
 
 def upgrade() -> None:
@@ -51,14 +64,22 @@ def upgrade() -> None:
         with context.autocommit_block():
             for name, table, columns in INDEXES:
                 if not context.as_sql:
-                    state = _index_state(bind, name)
+                    state = _index_state(bind, name, table)
                     if state is not None:
-                        existing_table, is_valid, is_ready = state
+                        existing_table, is_valid, is_ready, is_partial, existing_columns = state
                         if existing_table != table:
                             raise RuntimeError(
                                 f"Index {name} already exists on {existing_table}, expected {table}"
                             )
                         if is_valid and is_ready:
+                            if is_partial:
+                                raise RuntimeError(
+                                    f"Index {name} on {table} is partial, expected full index on {columns}"
+                                )
+                            if list(existing_columns) != columns:
+                                raise RuntimeError(
+                                    f"Index {name} on {table} indexes {list(existing_columns)}, expected {columns}"
+                                )
                             continue
                         op.drop_index(
                             name,
