@@ -60,6 +60,7 @@ def _get_membership(db: Session, workspace_id: uuid.UUID, user_id: uuid.UUID) ->
     return (
         db.query(Membership)
         .filter(Membership.workspace_id == workspace_id, Membership.user_id == user_id)
+        .populate_existing()
         .first()
     )
 
@@ -570,6 +571,32 @@ def approve_member(
     """Approves a pending shared-link join request. Admins only."""
     _require_admin(db, workspace_id, current_user.id)
 
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).populate_existing().first()
+    if not workspace:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
+
+    owner_id = workspace.created_by
+    workspace = (
+        db.query(Workspace)
+        .filter(Workspace.id == workspace_id)
+        .with_for_update(key_share=True)
+        .populate_existing()
+        .first()
+    )
+    if not workspace:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
+
+    owner = _owner_of(db, workspace)
+    if owner is not None:
+        hold_account(db, owner)
+
+    _require_admin(db, workspace_id, current_user.id)
+    if workspace.created_by != owner_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Workspace ownership changed while approving the request. Please try again.",
+        )
+
     membership = _get_membership(db, workspace_id, user_id)
     if not membership:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found in this workspace.")
@@ -579,14 +606,14 @@ def approve_member(
             detail="There's no join request awaiting approval for this member.",
         )
 
-    owner = _owner_of(db, membership.workspace)
     if owner is not None:
         refuse_if_no_seat(db, owner)
 
     membership.status = "active"
+    db.flush()
+    response = _to_member_response(membership)
     db.commit()
-    db.refresh(membership)
-    return _to_member_response(membership)
+    return response
 
 
 def _commit_or_expired(db: Session, membership: Membership) -> None:
