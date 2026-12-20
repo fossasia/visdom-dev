@@ -132,6 +132,7 @@ def test_approval_returns_not_found_if_removal_wins_workspace_lock(
     from sqlalchemy.orm import Query
 
     from app.models import Membership, Workspace
+    from app.routers import workspaces as workspace_router
 
     owner = make_user()
     requester = make_user()
@@ -149,11 +150,18 @@ def test_approval_returns_not_found_if_removal_wins_workspace_lock(
     db_session.commit()
 
     original_with_for_update = Query.with_for_update
+    original_hold_account = workspace_router.hold_account
     removal_completed = False
+    lock_order = []
+
+    def track_owner_lock(db, user):
+        lock_order.append("owner")
+        return original_hold_account(db, user)
 
     def remove_before_workspace_lock(query, *args, **kwargs):
         nonlocal removal_completed
         if not removal_completed and query.column_descriptions[0]["entity"] is Workspace:
+            lock_order.append("workspace")
             query.session.query(Membership).filter_by(
                 user_id=requester_id, workspace_id=workspace_id
             ).delete(synchronize_session=False)
@@ -161,6 +169,7 @@ def test_approval_returns_not_found_if_removal_wins_workspace_lock(
             removal_completed = True
         return original_with_for_update(query, *args, **kwargs)
 
+    monkeypatch.setattr(workspace_router, "hold_account", track_owner_lock)
     monkeypatch.setattr(Query, "with_for_update", remove_before_workspace_lock)
     approved = client.post(
         f"{WORKSPACES}/{workspace['id']}/members/{requester['id']}/approve",
@@ -168,8 +177,111 @@ def test_approval_returns_not_found_if_removal_wins_workspace_lock(
     )
 
     assert removal_completed
+    assert lock_order == ["owner", "workspace"]
     assert approved.status_code == 404
     assert approved.json()["detail"] == "Request not found in this workspace."
+
+
+def test_approval_rechecks_admin_access_after_lock(
+    client, make_user, make_workspace, add_member, db_session, monkeypatch
+):
+    from sqlalchemy.orm import Query
+
+    from app.models import Membership, Workspace
+
+    owner = make_user()
+    admin = make_user()
+    requester = make_user()
+    workspace = make_workspace(owner)
+    add_member(owner, workspace, admin, role="admin")
+    workspace_id = uuid.UUID(workspace["id"])
+    admin_id = uuid.UUID(admin["id"])
+    requester_id = uuid.UUID(requester["id"])
+    db_session.add(
+        Membership(
+            user_id=requester_id,
+            workspace_id=workspace_id,
+            role="member",
+            status="pending_approval",
+        )
+    )
+    db_session.commit()
+    db_session.expire_on_commit = False
+
+    original_with_for_update = Query.with_for_update
+    demoted = False
+
+    def demote_before_workspace_lock(query, *args, **kwargs):
+        nonlocal demoted
+        if not demoted and query.column_descriptions[0]["entity"] is Workspace:
+            query.session.query(Membership).filter_by(
+                user_id=admin_id, workspace_id=workspace_id
+            ).update({"role": "member"}, synchronize_session=False)
+            query.session.commit()
+            demoted = True
+        return original_with_for_update(query, *args, **kwargs)
+
+    monkeypatch.setattr(Query, "with_for_update", demote_before_workspace_lock)
+    approved = client.post(
+        f"{WORKSPACES}/{workspace['id']}/members/{requester['id']}/approve",
+        headers=admin["headers"],
+    )
+
+    assert demoted
+    assert approved.status_code == 403
+    assert approved.json()["detail"] == "Only workspace admins can perform this action."
+
+
+def test_approval_builds_response_before_commit_without_refresh(
+    client, make_user, make_workspace, db_session, monkeypatch
+):
+    from app.models import Membership
+
+    owner = make_user()
+    requester = make_user()
+    workspace = make_workspace(owner)
+    workspace_id = uuid.UUID(workspace["id"])
+    requester_id = uuid.UUID(requester["id"])
+    db_session.add(
+        Membership(
+            user_id=requester_id,
+            workspace_id=workspace_id,
+            role="member",
+            status="pending_approval",
+        )
+    )
+    db_session.commit()
+
+    original_commit = db_session.commit
+    original_refresh = db_session.refresh
+    committed = False
+
+    def track_commit():
+        nonlocal committed
+        result = original_commit()
+        committed = True
+        return result
+
+    def reject_refresh_after_commit(instance, *args, **kwargs):
+        assert not committed, "approval must not refresh an expired membership after commit"
+        return original_refresh(instance, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "commit", track_commit)
+    monkeypatch.setattr(db_session, "refresh", reject_refresh_after_commit)
+    approved = client.post(
+        f"{WORKSPACES}/{workspace['id']}/members/{requester['id']}/approve",
+        headers=owner["headers"],
+    )
+
+    assert approved.status_code == 200
+    assert approved.json() == {
+        "user_id": requester["id"],
+        "email": requester["email"],
+        "role": "member",
+        "status": "active",
+        "invite_id": None,
+    }
+    assert committed
 
 
 def test_role_update_rules(client, make_user, make_workspace, add_member):
