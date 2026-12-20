@@ -570,6 +570,12 @@ def approve_member(
     """Approves a pending shared-link join request. Admins only."""
     _require_admin(db, workspace_id, current_user.id)
 
+    workspace = (
+        db.query(Workspace).filter(Workspace.id == workspace_id).with_for_update().first()
+    )
+    if not workspace:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
+
     membership = _get_membership(db, workspace_id, user_id)
     if not membership:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found in this workspace.")

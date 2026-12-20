@@ -1,4 +1,6 @@
 # Copyright 2017-present, The Visdom Authors
+import uuid
+
 WORKSPACES = "/api/v1/workspaces"
 
 
@@ -122,6 +124,52 @@ def test_approve_endpoint_rejects_direct_invites(client, make_user, make_workspa
         headers=owner["headers"],
     )
     assert approved.status_code == 400
+
+
+def test_approval_returns_not_found_if_removal_wins_workspace_lock(
+    client, make_user, make_workspace, db_session, monkeypatch
+):
+    from sqlalchemy.orm import Query
+
+    from app.models import Membership, Workspace
+
+    owner = make_user()
+    requester = make_user()
+    workspace = make_workspace(owner)
+    workspace_id = uuid.UUID(workspace["id"])
+    requester_id = uuid.UUID(requester["id"])
+    db_session.add(
+        Membership(
+            user_id=requester_id,
+            workspace_id=workspace_id,
+            role="member",
+            status="pending_approval",
+        )
+    )
+    db_session.commit()
+
+    original_with_for_update = Query.with_for_update
+    removal_completed = False
+
+    def remove_before_workspace_lock(query, *args, **kwargs):
+        nonlocal removal_completed
+        if not removal_completed and query.column_descriptions[0]["entity"] is Workspace:
+            query.session.query(Membership).filter_by(
+                user_id=requester_id, workspace_id=workspace_id
+            ).delete(synchronize_session=False)
+            query.session.commit()
+            removal_completed = True
+        return original_with_for_update(query, *args, **kwargs)
+
+    monkeypatch.setattr(Query, "with_for_update", remove_before_workspace_lock)
+    approved = client.post(
+        f"{WORKSPACES}/{workspace['id']}/members/{requester['id']}/approve",
+        headers=owner["headers"],
+    )
+
+    assert removal_completed
+    assert approved.status_code == 404
+    assert approved.json()["detail"] == "Request not found in this workspace."
 
 
 def test_role_update_rules(client, make_user, make_workspace, add_member):
