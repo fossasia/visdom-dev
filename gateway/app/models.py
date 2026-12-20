@@ -116,7 +116,7 @@ class APIKey(Base):
     hashed_key = Column(String, unique=True, index=True, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False, server_default="true")
     scope = Column(String, nullable=False, default="org", server_default="org")
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     last_used_at = Column(DateTime(timezone=True), nullable=True)
     expires_at = Column(DateTime(timezone=True), nullable=True)
@@ -131,7 +131,9 @@ class APIKeyWorkspace(Base):
     __tablename__ = "api_key_workspaces"
 
     api_key_id = Column(UUID(as_uuid=True), ForeignKey("api_keys.id", ondelete="CASCADE"), primary_key=True)
-    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    workspace_id = Column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
 
 
 class Workspace(Base):
@@ -140,7 +142,7 @@ class Workspace(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name = Column(String, nullable=False)
     slug = Column(String, unique=True, nullable=False, index=True)
-    created_by = Column(UUID(as_uuid=True), ForeignKey("users.id"))
+    created_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), index=True)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     is_active = Column(Boolean, default=True, nullable=False, server_default="true")
     trashed_at = Column(DateTime(timezone=True), nullable=True)
@@ -180,7 +182,7 @@ class WorkspaceInvite(Base):
     workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
     email = Column(String, nullable=False, index=True)
     role = Column(String, default="member")
-    invited_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    invited_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
 
     __table_args__ = (
@@ -210,7 +212,7 @@ class SharedLink(Base):
     __tablename__ = "shared_links"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id"), nullable=False)
+    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id"), nullable=False, index=True)
     role = Column(String, default="member")
     expires_at = Column(DateTime(timezone=True), nullable=True)
     password_hash = Column(String, nullable=True)
