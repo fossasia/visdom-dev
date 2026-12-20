@@ -49,7 +49,7 @@ from app.models import (
     utcnow,
 )
 from app.schemas.workspace import RoleLiteral
-from app.security import get_password_hash
+from app.security import PASSWORD_TOO_LONG_MESSAGE, get_password_hash, password_fits
 
 SESSION_KEY = "admin_user"
 ROLE_KEY = "admin_role"
@@ -324,6 +324,8 @@ class UserAdmin(ChangeableView, model=User):
         if model.is_active and not data.get("is_active", True) and active_staff(object_session(model), model.id):
             raise HTTPException(status_code=400, detail="Stop this person's staff access first.")
         if chosen:
+            if not password_fits(chosen):
+                raise HTTPException(status_code=400, detail=PASSWORD_TOO_LONG_MESSAGE)
             data["password_hash"] = get_password_hash(chosen)
             model.token_version = (model.token_version or 0) + 1
         tier = data.get("tier")
