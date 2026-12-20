@@ -36,7 +36,21 @@ def _load_migration():
     return migration
 
 
-def _patch_postgres_op(monkeypatch, migration, states):
+def _state(
+    table,
+    *,
+    schema="app_schema",
+    is_valid=True,
+    is_ready=True,
+    is_unique=False,
+    is_partial=False,
+    access_method="btree",
+    columns=None,
+):
+    return (schema, table, is_valid, is_ready, is_unique, is_partial, access_method, columns or [])
+
+
+def _patch_postgres_op(monkeypatch, migration, states, schemas=None):
     calls = []
     bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
     context = SimpleNamespace(as_sql=False, autocommit_block=lambda: _track_autocommit(calls))
@@ -47,6 +61,11 @@ def _patch_postgres_op(monkeypatch, migration, states):
         migration,
         "_index_state",
         lambda _bind, name, table: states.get((name, table)),
+    )
+    monkeypatch.setattr(
+        migration,
+        "_table_schema",
+        lambda _bind, table: (schemas or {}).get(table, "app_schema"),
     )
     monkeypatch.setattr(
         migration.op,
@@ -120,15 +139,15 @@ def test_foreign_key_index_migration_creates_and_drops_indexes(tmp_path):
 def test_postgres_upgrade_skips_valid_and_rebuilds_invalid_indexes(monkeypatch):
     migration = _load_migration()
     states = {
-        ("ix_api_key_workspaces_workspace_id", "api_key_workspaces"): (
-            "api_key_workspaces",
-            True,
-            True,
-            False,
-            ["workspace_id"],
+        ("ix_api_key_workspaces_workspace_id", "api_key_workspaces"): _state(
+            "api_key_workspaces", columns=["workspace_id"]
         ),
-        ("ix_api_keys_user_id", "api_keys"): ("api_keys", False, True, False, ["user_id"]),
-        ("ix_shared_links_workspace_id", "shared_links"): ("shared_links", True, False, False, ["workspace_id"]),
+        ("ix_api_keys_user_id", "api_keys"): _state(
+            "api_keys", is_valid=False, columns=["user_id"]
+        ),
+        ("ix_shared_links_workspace_id", "shared_links"): _state(
+            "shared_links", is_ready=False, columns=["workspace_id"]
+        ),
     }
     calls = _patch_postgres_op(monkeypatch, migration, states)
 
@@ -136,12 +155,26 @@ def test_postgres_upgrade_skips_valid_and_rebuilds_invalid_indexes(monkeypatch):
 
     assert calls == [
         ("autocommit",),
-        ("drop", "ix_api_keys_user_id", {"table_name": "api_keys", "if_exists": True, "postgresql_concurrently": True}),
+        (
+            "drop",
+            "ix_api_keys_user_id",
+            {
+                "table_name": "api_keys",
+                "schema": "app_schema",
+                "if_exists": True,
+                "postgresql_concurrently": True,
+            },
+        ),
         ("create", "ix_api_keys_user_id", "api_keys", ["user_id"], {"postgresql_concurrently": True}),
         (
             "drop",
             "ix_shared_links_workspace_id",
-            {"table_name": "shared_links", "if_exists": True, "postgresql_concurrently": True},
+            {
+                "table_name": "shared_links",
+                "schema": "app_schema",
+                "if_exists": True,
+                "postgresql_concurrently": True,
+            },
         ),
         ("create", "ix_shared_links_workspace_id", "shared_links", ["workspace_id"], {"postgresql_concurrently": True}),
         ("create", "ix_workspaces_created_by", "workspaces", ["created_by"], {"postgresql_concurrently": True}),
@@ -157,7 +190,7 @@ def test_postgres_upgrade_skips_valid_and_rebuilds_invalid_indexes(monkeypatch):
 
 def test_postgres_upgrade_raises_on_wrong_table_collision(monkeypatch):
     migration = _load_migration()
-    states = {("ix_shared_links_workspace_id", "shared_links"): ("users", True, True, False, ["id"])}
+    states = {("ix_shared_links_workspace_id", "shared_links"): _state("users", columns=["id"])}
     calls = _patch_postgres_op(monkeypatch, migration, states)
 
     with pytest.raises(RuntimeError, match="already exists on users, expected shared_links"):
@@ -167,27 +200,23 @@ def test_postgres_upgrade_raises_on_wrong_table_collision(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("is_partial", "existing_columns", "expected_error"),
+    ("overrides", "expected_error"),
     [
-        (False, ["slug"], r"indexes \['slug'\], expected \['created_by'\]"),
-        (False, [], r"indexes \[\], expected \['created_by'\]"),
-        (True, ["created_by"], r"is partial, expected full index on \['created_by'\]"),
+        ({"columns": ["slug"]}, r"indexes \['slug'\], expected \['created_by'\]"),
+        ({"columns": ["<expression>"]}, r"indexes \['<expression>'\], expected \['created_by'\]"),
+        (
+            {"columns": ["created_by", "<expression>"]},
+            r"indexes \['created_by', '<expression>'\], expected \['created_by'\]",
+        ),
+        ({"is_partial": True, "columns": ["created_by"]}, r"is partial, expected full index on \['created_by'\]"),
+        ({"is_unique": True, "columns": ["created_by"]}, r"must be a non-unique btree index"),
+        ({"access_method": "hash", "columns": ["created_by"]}, r"must be a non-unique btree index"),
     ],
-    ids=["wrong-columns", "expression-index", "partial-index"],
+    ids=["wrong-columns", "expression-index", "mixed-expression", "partial-index", "unique-index", "hash-index"],
 )
-def test_postgres_upgrade_raises_on_definition_mismatch(
-    monkeypatch, is_partial, existing_columns, expected_error
-):
+def test_postgres_upgrade_raises_on_definition_mismatch(monkeypatch, overrides, expected_error):
     migration = _load_migration()
-    states = {
-        ("ix_workspaces_created_by", "workspaces"): (
-            "workspaces",
-            True,
-            True,
-            is_partial,
-            existing_columns,
-        )
-    }
+    states = {("ix_workspaces_created_by", "workspaces"): _state("workspaces", **overrides)}
     calls = _patch_postgres_op(monkeypatch, migration, states)
 
     with pytest.raises(RuntimeError, match=expected_error):
@@ -205,7 +234,27 @@ def test_postgres_downgrade_drops_indexes_concurrently_in_reverse(monkeypatch):
     assert calls == [
         ("autocommit",),
         *[
-            ("drop", name, {"table_name": table, "if_exists": True, "postgresql_concurrently": True})
+            (
+                "drop",
+                name,
+                {
+                    "table_name": table,
+                    "schema": "app_schema",
+                    "if_exists": True,
+                    "postgresql_concurrently": True,
+                },
+            )
             for name, table, _ in reversed(migration.INDEXES)
         ],
     ]
+
+
+def test_postgres_downgrade_skips_missing_table_schema(monkeypatch):
+    migration = _load_migration()
+    calls = _patch_postgres_op(monkeypatch, migration, {}, schemas={"shared_links": None})
+
+    migration.downgrade()
+
+    dropped = [call[1] for call in calls if call[0] == "drop"]
+    assert "ix_shared_links_workspace_id" not in dropped
+    assert len(dropped) == len(migration.INDEXES) - 1

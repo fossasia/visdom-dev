@@ -25,17 +25,29 @@ INDEXES = (
     ("ix_workspace_invites_invited_by", "workspace_invites", ["invited_by"]),
 )
 
+_TABLE_SCHEMA_SQL = sa.text(
+    """
+    SELECT n.nspname
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.oid = to_regclass(:table)
+    """
+)
+
 _INDEX_STATE_SQL = sa.text(
     """
     SELECT
+        n.nspname,
         t.relname,
         i.indisvalid,
         i.indisready,
+        i.indisunique,
         i.indpred IS NOT NULL AS is_partial,
+        am.amname AS access_method,
         ARRAY(
-            SELECT a.attname::text
+            SELECT COALESCE(a.attname::text, '<expression>')
             FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
-            JOIN pg_attribute a
+            LEFT JOIN pg_attribute a
               ON a.attrelid = t.oid
              AND a.attnum = k.attnum
             WHERE k.ord <= i.indnkeyatts
@@ -45,10 +57,15 @@ _INDEX_STATE_SQL = sa.text(
     JOIN pg_index i ON i.indexrelid = c.oid
     JOIN pg_class t ON t.oid = i.indrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_am am ON am.oid = c.relam
     WHERE c.relname = :name
       AND n.oid = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass(:table))
     """
 )
+
+
+def _table_schema(bind, table: str):
+    return bind.execute(_TABLE_SCHEMA_SQL, {"table": table}).scalar_one_or_none()
 
 
 def _index_state(bind, name: str, table: str):
@@ -66,12 +83,25 @@ def upgrade() -> None:
                 if not context.as_sql:
                     state = _index_state(bind, name, table)
                     if state is not None:
-                        existing_table, is_valid, is_ready, is_partial, existing_columns = state
+                        (
+                            existing_schema,
+                            existing_table,
+                            is_valid,
+                            is_ready,
+                            is_unique,
+                            is_partial,
+                            access_method,
+                            existing_columns,
+                        ) = state
                         if existing_table != table:
                             raise RuntimeError(
                                 f"Index {name} already exists on {existing_table}, expected {table}"
                             )
                         if is_valid and is_ready:
+                            if is_unique or access_method != "btree":
+                                raise RuntimeError(
+                                    f"Index {name} on {table} must be a non-unique btree index"
+                                )
                             if is_partial:
                                 raise RuntimeError(
                                     f"Index {name} on {table} is partial, expected full index on {columns}"
@@ -84,6 +114,7 @@ def upgrade() -> None:
                         op.drop_index(
                             name,
                             table_name=table,
+                            schema=existing_schema,
                             if_exists=True,
                             postgresql_concurrently=True,
                         )
@@ -96,15 +127,21 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema."""
     bind = op.get_bind()
+    context = op.get_context()
     if bind.dialect.name == "postgresql":
-        with op.get_context().autocommit_block():
+        with context.autocommit_block():
             for name, table, _ in reversed(INDEXES):
-                op.drop_index(
-                    name,
-                    table_name=table,
-                    if_exists=True,
-                    postgresql_concurrently=True,
-                )
+                drop_kwargs = {
+                    "table_name": table,
+                    "if_exists": True,
+                    "postgresql_concurrently": True,
+                }
+                if not context.as_sql:
+                    schema = _table_schema(bind, table)
+                    if schema is None:
+                        continue
+                    drop_kwargs["schema"] = schema
+                op.drop_index(name, **drop_kwargs)
     else:
         for name, table, _ in reversed(INDEXES):
             op.drop_index(name, table_name=table, if_exists=True)
