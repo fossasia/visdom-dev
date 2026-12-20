@@ -1183,7 +1183,7 @@ def test_reserved_disk_blocks_are_neither_used_nor_available(monkeypatch, db_ses
     from app.admin import server_stats, usage_view
 
     stat = SimpleNamespace(f_blocks=100, f_bfree=40, f_bavail=20, f_frsize=1024)
-    monkeypatch.setattr(server_stats.os, "statvfs", lambda path: stat)
+    monkeypatch.setattr(server_stats.os, "statvfs", lambda path: stat, raising=False)
 
     disk = usage_view.server_report(db_session)["disk"]
     assert disk == {"total": "100 KB", "used": "60.0 KB", "free": "20.0 KB", "share": 75}
@@ -1202,7 +1202,7 @@ def test_the_disk_tile_shows_no_percentage_if_all_blocks_are_reserved(admin_clie
     from app.admin import server_stats
 
     stat = SimpleNamespace(f_blocks=10, f_bfree=10, f_bavail=0, f_frsize=1024)
-    monkeypatch.setattr(server_stats.os, "statvfs", lambda path: stat)
+    monkeypatch.setattr(server_stats.os, "statvfs", lambda path: stat, raising=False)
     page = admin_client.get("/admin/usage")
     cells = " ".join(page.text.split())
     assert '>n/a</div> <div class="ap-usage-label">Disk' in cells
