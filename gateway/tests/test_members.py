@@ -177,7 +177,7 @@ def test_approval_returns_not_found_if_removal_wins_workspace_lock(
     )
 
     assert removal_completed
-    assert lock_order == ["owner", "workspace"]
+    assert lock_order == ["workspace", "owner"]
     assert approved.status_code == 404
     assert approved.json()["detail"] == "Request not found in this workspace."
 

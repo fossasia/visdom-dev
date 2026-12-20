@@ -576,10 +576,6 @@ def approve_member(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
 
     owner_id = workspace.created_by
-    owner = _owner_of(db, workspace)
-    if owner is not None:
-        hold_account(db, owner)
-
     workspace = (
         db.query(Workspace)
         .filter(Workspace.id == workspace_id)
@@ -589,6 +585,10 @@ def approve_member(
     )
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
+
+    owner = _owner_of(db, workspace)
+    if owner is not None:
+        hold_account(db, owner)
 
     _require_admin(db, workspace_id, current_user.id)
     if workspace.created_by != owner_id:
