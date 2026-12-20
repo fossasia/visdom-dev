@@ -57,6 +57,7 @@ def test_foreign_key_index_migration_creates_and_drops_indexes(tmp_path):
             context = MigrationContext.configure(connection)
             with Operations.context(context):
                 migration.upgrade()
+                migration.upgrade()
 
             inspector = inspect(connection)
             for model, index_name, columns in EXPECTED_INDEXES:
@@ -67,6 +68,7 @@ def test_foreign_key_index_migration_creates_and_drops_indexes(tmp_path):
                 assert found[index_name] == columns
 
             with Operations.context(context):
+                migration.downgrade()
                 migration.downgrade()
 
             inspector = inspect(connection)
