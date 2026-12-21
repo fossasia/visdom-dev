@@ -191,6 +191,7 @@ fetchWorkspaces();
 
   const needsWorkspace = WORKSPACE_SCOPED_TABS.has(activeTab) && !activeWorkspace;
   const canVisualize = Boolean(activeWorkspace) && activeWorkspace.is_active !== false;
+  const retryWorkspaces = () => fetchWorkspaces(true);
 
   return (
     <div className="gc-shell">
@@ -204,6 +205,8 @@ fetchWorkspaces();
           workspaces={workspaces}
           activeWorkspace={activeWorkspace}
           isLoading={workspacesLoading}
+          loadError={workspacesError}
+          onRetry={retryWorkspaces}
           onSwitch={setActiveWorkspace}
           onCreated={handleWorkspaceCreated}
           onWorkspaceUpdated={handleWorkspaceUpdated}
@@ -279,7 +282,7 @@ fetchWorkspaces();
         {workspacesError && (
           <div className="gc-form-error gc-flex-row-center" role="alert">
             <span>{workspacesError}</span>
-            <button className="gc-btn" onClick={() => fetchWorkspaces(true)} type="button">
+            <button className="gc-btn" onClick={retryWorkspaces} type="button">
               Retry
             </button>
           </div>

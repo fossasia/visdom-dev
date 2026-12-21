@@ -113,12 +113,45 @@ describe('SelectWorkspaceModal', () => {
     expect(screen.getByRole('button', { name: 'Starred' })).toHaveClass('active');
 
     const newMatch = { id: 'ws-4', name: 'New Team', slug: 'new-team', starred: true };
-    rerender(<SelectWorkspaceModal {...props} workspaces={[...WORKSPACES, newMatch]} isLoading={false} />);
+    const wrongSection = { id: 'ws-5', name: 'Other Team', slug: 'other-team', starred: false };
+    const wrongQuery = { id: 'ws-6', name: 'Research Lab', slug: 'research-lab', starred: true };
+    rerender(
+      <SelectWorkspaceModal
+        {...props}
+        workspaces={[...WORKSPACES, newMatch, wrongSection, wrongQuery]}
+        isLoading={false}
+      />
+    );
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(switchButton(newMatch)).toBeInTheDocument();
+    expect(querySwitchButton(wrongSection)).not.toBeInTheDocument();
+    expect(querySwitchButton(wrongQuery)).not.toBeInTheDocument();
     expect(search).toHaveValue('Team');
     expect(screen.getByRole('button', { name: 'Starred' })).toHaveClass('active');
+  });
+
+  it('offers retry inside the picker when the initial workspace fetch fails', async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    const { props, rerender } = renderModal({
+      workspaces: [], activeWorkspace: null, loadError: 'Workspace service unavailable.', onRetry,
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Workspace service unavailable.');
+    expect(screen.queryByText("You don't belong to any workspaces yet.")).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledOnce();
+
+    rerender(<SelectWorkspaceModal {...props} loadError="" isLoading />);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading workspaces...');
+  });
+
+  it('keeps previously loaded rows visible with an error when refresh fails', () => {
+    renderModal({ loadError: 'Workspace service unavailable.', onRetry: vi.fn() });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Workspace service unavailable.');
+    expect(switchButton(WORKSPACES[0])).toBeInTheDocument();
   });
 
   it('shows valid non-expired recent workspaces first and ignores entries older than 3 hours', () => {
