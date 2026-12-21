@@ -40,6 +40,7 @@ from app.schemas.workspace import (
     WorkspaceCreate,
 )
 from app.security import get_password_hash, verify_password
+from app.services.webhook_delivery import enqueue_event
 from app.usage import (
     allowance,
     hold_account,
@@ -584,6 +585,18 @@ def approve_member(
         refuse_if_no_seat(db, owner)
 
     membership.status = "active"
+
+    enqueue_event(
+        db,
+        workspace_id,
+        "workspace.member_joined",
+        {
+            "workspace_id": str(workspace_id),
+            "user_id": str(membership.user_id),
+            "role": membership.role,
+        },
+    )
+
     db.commit()
     db.refresh(membership)
     return _to_member_response(membership)
@@ -655,6 +668,18 @@ def accept_invite(
         refuse_if_full(db, owner)
 
     membership.status = "active"
+
+    enqueue_event(
+        db,
+        workspace_id,
+        "workspace.member_joined",
+        {
+            "workspace_id": str(workspace_id),
+            "user_id": str(current_user.id),
+            "role": membership.role,
+        },
+    )
+
     _commit_or_expired(db, membership)
     db.refresh(membership)
     return _to_member_response(membership)

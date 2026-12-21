@@ -4,13 +4,16 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, event, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import Base
 from app.dependencies import resolve_active_api_key
 from app.models import APIKey, User, utcnow
+from app.services import webhook_delivery as delivery_service
 
 KEYS = "/api/v1/keys"
 KEY_CHECK = "/api/v1/auth/key-check"
@@ -349,3 +352,77 @@ def test_user_cannot_revoke_another_users_api_key(client, make_user):
         headers={"X-API-KEY": key_data["raw_key"]},
     )
     assert check.status_code == 200
+
+@pytest.fixture
+def delivery_environment(monkeypatch):
+    monkeypatch.setattr(
+        settings,
+        "WEBHOOK_ENCRYPTION_KEY",
+        Fernet.generate_key().decode(),
+    )
+    monkeypatch.setattr(
+        delivery_service,
+        "resolve_webhook_url",
+        lambda url: (
+            "example.com",
+            443,
+            ["93.184.216.34"],
+        ),
+    )
+def test_revoking_api_key_enqueues_workspace_webhook(
+    client,
+    db_session,
+    make_user,
+    make_workspace,
+    delivery_environment,
+):
+    from uuid import UUID
+
+    from app.models import WebhookDelivery
+
+    owner = make_user()
+    workspace = make_workspace(owner)
+
+    endpoint_response = client.post(
+        f"{WORKSPACES}/{workspace['id']}/webhooks",
+        json={
+            "url": "https://example.com/webhook",
+            "events": ["api_key.revoked"],
+        },
+        headers=owner["headers"],
+    )
+    assert endpoint_response.status_code == 201, endpoint_response.text
+
+    key_response = client.post(
+        KEYS,
+        json={
+            "name": "webhook-test-key",
+            "scope": "workspace",
+            "workspace_ids": [workspace["id"]],
+        },
+        headers=owner["headers"],
+    )
+    assert key_response.status_code == 201, key_response.text
+
+    key_id = key_response.json()["id"]
+
+    revoked = client.delete(
+        f"{KEYS}/{key_id}",
+        headers=owner["headers"],
+    )
+    assert revoked.status_code == 204
+
+    delivery = (
+        db_session.query(WebhookDelivery)
+        .filter_by(
+            endpoint_id=UUID(endpoint_response.json()["id"]),
+            event_type="api_key.revoked",
+        )
+        .first()
+    )
+
+    assert delivery is not None
+    assert delivery.status == "pending"
+    assert delivery.payload["workspace_id"] == workspace["id"]
+    assert delivery.payload["api_key_id"] == key_id
+    assert delivery.payload["key_name"] == "webhook-test-key"

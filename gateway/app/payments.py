@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 
 from app.billing import DEFAULT_TIER
 from app.config import settings
-from app.models import Plan, Subscription, User, utcnow
+from app.models import Plan, Subscription, User, Workspace, utcnow
+from app.services.webhook_delivery import enqueue_event
 
 LIVE = ("active", "trialing", "past_due")
 ENDED = ("canceled", "incomplete_expired")
@@ -289,6 +290,8 @@ def _write(db: Session, subscription_id: str, user: User, fields: dict) -> Subsc
 
 
 def settle_tier(db: Session, user: User) -> None:
+    previous_tier = user.tier
+
     live = (
         db.query(Subscription)
         .filter(
@@ -299,17 +302,41 @@ def settle_tier(db: Session, user: User) -> None:
         .order_by(Subscription.updated_at.desc())
         .first()
     )
+
     if live is not None:
         user.tier = live.plan_id
-        return
-    paid = {
-        plan_id
-        for (plan_id,) in db.query(Subscription.plan_id).filter(Subscription.user_id == user.id)
-        if plan_id
-    }
-    if user.tier in paid:
-        user.tier = DEFAULT_TIER
+    else:
+        paid = {
+            plan_id
+            for (plan_id,) in db.query(Subscription.plan_id).filter(
+                Subscription.user_id == user.id
+            )
+            if plan_id
+        }
 
+        if user.tier in paid:
+            user.tier = DEFAULT_TIER
+
+    if user.tier != previous_tier:
+        workspace_ids = [
+            workspace_id
+            for (workspace_id,) in db.query(Workspace.id).filter(
+                Workspace.created_by == user.id
+            ).all()
+        ]
+
+        for workspace_id in workspace_ids:
+            enqueue_event(
+                db,
+                workspace_id,
+                "plan.updated",
+                {
+                    "workspace_id": str(workspace_id),
+                    "user_id": str(user.id),
+                    "previous_plan": previous_tier,
+                    "new_plan": user.tier,
+                },
+            )
 
 def has_subscribed(db: Session, user: User) -> bool:
     return db.query(Subscription.id).filter(Subscription.user_id == user.id).first() is not None
