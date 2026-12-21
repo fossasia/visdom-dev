@@ -84,6 +84,43 @@ describe('SelectWorkspaceModal', () => {
     expect(screen.getByText("You don't belong to any workspaces yet.")).toBeInTheDocument();
   });
 
+  it('shows a loading status until the first workspace list arrives', () => {
+    const { props, rerender } = renderModal({ workspaces: [], activeWorkspace: null, isLoading: true });
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading workspaces...');
+    expect(screen.queryByText("You don't belong to any workspaces yet.")).not.toBeInTheDocument();
+
+    rerender(<SelectWorkspaceModal {...props} isLoading={false} />);
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByText("You don't belong to any workspaces yet.")).toBeInTheDocument();
+  });
+
+  it('keeps the selected section, search query, and matching rows during a refresh', async () => {
+    const user = userEvent.setup();
+    const { props, rerender } = renderModal();
+
+    await user.click(screen.getByRole('button', { name: 'Starred' }));
+    const search = screen.getByPlaceholderText('Search workspaces...');
+    await user.type(search, 'Team');
+    const alpha = switchButton(WORKSPACES[0]);
+
+    rerender(<SelectWorkspaceModal {...props} isLoading />);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading workspaces...');
+    expect(alpha).toBeInTheDocument();
+    expect(search).toHaveValue('Team');
+    expect(screen.getByRole('button', { name: 'Starred' })).toHaveClass('active');
+
+    const newMatch = { id: 'ws-4', name: 'New Team', slug: 'new-team', starred: true };
+    rerender(<SelectWorkspaceModal {...props} workspaces={[...WORKSPACES, newMatch]} isLoading={false} />);
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(switchButton(newMatch)).toBeInTheDocument();
+    expect(search).toHaveValue('Team');
+    expect(screen.getByRole('button', { name: 'Starred' })).toHaveClass('active');
+  });
+
   it('shows valid non-expired recent workspaces first and ignores entries older than 3 hours', () => {
     const now = Date.now();
     writeScoped('recent-workspaces', 'user-1', [

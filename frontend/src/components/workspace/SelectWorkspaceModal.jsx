@@ -34,6 +34,7 @@ const SECTIONS = [
 const SelectWorkspaceModal = ({
   workspaces,
   activeWorkspace,
+  isLoading,
   onClose,
   onSwitch,
   onCreated,
@@ -119,7 +120,10 @@ const SelectWorkspaceModal = ({
       </div>
 
       <div className="gc-ws-select-list">
-        {filtered.length === 0 ? (
+        {isLoading && (
+          <div className="gc-empty gc-border-none" role="status">Loading workspaces...</div>
+        )}
+        {filtered.length === 0 && !isLoading ? (
           <div className="gc-empty gc-border-none">
             {workspaces.length === 0
               ? "You don't belong to any workspaces yet."

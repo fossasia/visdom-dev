@@ -200,15 +200,14 @@ fetchWorkspaces();
           <span>visdom</span>
         </a>
 
-        {!workspacesLoading && (
-          <WorkspaceSwitcher
-            workspaces={workspaces}
-            activeWorkspace={activeWorkspace}
-            onSwitch={setActiveWorkspace}
-            onCreated={handleWorkspaceCreated}
-            onWorkspaceUpdated={handleWorkspaceUpdated}
-          />
-        )}
+        <WorkspaceSwitcher
+          workspaces={workspaces}
+          activeWorkspace={activeWorkspace}
+          isLoading={workspacesLoading}
+          onSwitch={setActiveWorkspace}
+          onCreated={handleWorkspaceCreated}
+          onWorkspaceUpdated={handleWorkspaceUpdated}
+        />
 
         <nav className="gc-sidebar-nav">
           {TABS.map((tab) => {
