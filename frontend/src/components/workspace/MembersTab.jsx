@@ -21,7 +21,6 @@ const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChang
   const toast = useToast();
   const listingGeneration = useRef(0);
   const workspaceIdRef = useRef(workspaceId);
-  workspaceIdRef.current = workspaceId;
 
   const fetchMembers = useCallback(async () => {
     const key = `/workspaces/${workspaceId}/members?limit=${MEMBER_PAGE_SIZE}`;
@@ -76,6 +75,10 @@ const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChang
       if (requestGeneration === listingGeneration.current) setLoadingMore(false);
     }
   };
+
+  useEffect(() => {
+    workspaceIdRef.current = workspaceId;
+  }, [workspaceId]);
 
   useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect
