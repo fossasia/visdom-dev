@@ -27,7 +27,7 @@ from app.admin.activity import FilesKept, drop_workspace
 from app.config import settings
 from app.dependencies import commit_or_conflict, get_current_user, get_db
 from app.email import build_share_link_url, send_workspace_invite_email
-from app.models import Membership, SharedLink, User, Workspace, WorkspaceInvite, utcnow
+from app.models import Membership, SharedLink, User, Workspace, WorkspaceInvite, WorkspaceInviteSend, utcnow
 from app.schemas.workspace import (
     MemberInvite,
     MemberPageResponse,
@@ -52,6 +52,7 @@ from app.usage import (
     invites_waiting_in,
     members_used,
     refuse_if_at_limit,
+    refuse_if_daily_invite_limit_reached,
     refuse_if_full,
     refuse_if_no_seat,
     workspaces_used,
@@ -335,11 +336,26 @@ def invite_member(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="User is already a member of, or already has a pending invite to, this workspace.",
             )
+    else:
+        existing_invite = (
+            db.query(WorkspaceInvite)
+            .filter(WorkspaceInvite.workspace_id == workspace_id, WorkspaceInvite.email == email_lower)
+            .first()
+        )
+        if existing_invite:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This email has already been invited to this workspace.",
+            )
+
+    refuse_if_daily_invite_limit_reached(db, _owner_of(db, workspace) or current_user, workspace_id)
+
+    if invitee:
         membership = Membership(
             user_id=invitee.id, workspace_id=workspace_id, role=invite.role, status="pending_acceptance",
             invited_at=utcnow()
         )
-        db.add(membership)
+        db.add_all([membership, WorkspaceInviteSend(workspace_id=workspace_id)])
         commit_or_conflict(
             db,
             "User is already a member of, or already has a pending invite to, this workspace.",
@@ -350,21 +366,10 @@ def invite_member(
         )
         return _to_member_response(membership)
 
-    existing_invite = (
-        db.query(WorkspaceInvite)
-        .filter(WorkspaceInvite.workspace_id == workspace_id, WorkspaceInvite.email == email_lower)
-        .first()
-    )
-    if existing_invite:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This email has already been invited to this workspace.",
-        )
-
     ws_invite = WorkspaceInvite(
         workspace_id=workspace_id, email=email_lower, role=invite.role, invited_by=current_user.id
     )
-    db.add(ws_invite)
+    db.add_all([ws_invite, WorkspaceInviteSend(workspace_id=workspace_id)])
     commit_or_conflict(db, "This email has already been invited to this workspace.")
     db.refresh(ws_invite)
     _dispatch_invite_email(
@@ -801,6 +806,11 @@ def create_shared_link(
 
     invite_email = link_in.invite_email.strip().lower() if link_in.invite_email else None
 
+    if invite_email:
+        owner = _owner_of(db, workspace) or current_user
+        hold_account(db, owner)
+        refuse_if_daily_invite_limit_reached(db, owner, workspace_id)
+
     link = SharedLink(
         workspace_id=workspace_id,
         role=link_in.role,
@@ -808,7 +818,10 @@ def create_shared_link(
         password_hash=get_password_hash(link_in.password) if link_in.password else None,
         invite_email=invite_email,
     )
-    db.add(link)
+    if invite_email:
+        db.add_all([link, WorkspaceInviteSend(workspace_id=workspace_id)])
+    else:
+        db.add(link)
     db.commit()
     db.refresh(link)
 

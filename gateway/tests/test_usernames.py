@@ -110,3 +110,57 @@ def test_update_username(client, make_user):
 
     anonymous = client.patch(f"{AUTH}/me/username", json={"username": "someone-else"})
     assert anonymous.status_code == 401
+
+
+def test_normalize_username_strips_whitespace_preserving_case():
+    from app.username import normalize_username
+
+    assert normalize_username("  Aman-Rane  ") == "Aman-Rane"
+    assert normalize_username("\taman\n") == "aman"
+    assert normalize_username("aman") == "aman"
+
+
+def test_canonical_username_case_folds_for_uniqueness():
+    from app.username import canonical_username
+
+    assert canonical_username("  Aman-RANE ") == "aman-rane"
+    assert canonical_username("AMAN") == canonical_username("aman")
+
+
+def test_is_valid_username_format():
+    from app.username import is_valid_username_format
+
+    assert is_valid_username_format("aman")
+    assert is_valid_username_format("abc")
+    assert is_valid_username_format("Aman_Rane-28")
+    assert is_valid_username_format("a" * 30)
+    assert not is_valid_username_format("ab")
+    assert not is_valid_username_format("a" * 31)
+    assert not is_valid_username_format("no spaces")
+    assert not is_valid_username_format("bad!name")
+    assert not is_valid_username_format("")
+    assert not is_valid_username_format("aman\n")
+
+
+def test_slugify_seed():
+    from app.username import _slugify_seed
+
+    assert _slugify_seed("Alice Smith!") == "alice-smith"
+    assert _slugify_seed("  --Aman__Rane--  ") == "aman-rane"
+    assert _slugify_seed("!!!") == ""
+    assert len(_slugify_seed("a" * 40)) == 20
+
+
+def test_random_candidate_shape():
+    from app.username import _random_candidate, is_valid_username_format
+
+    seeded = _random_candidate("Alice Smith")
+    assert seeded.startswith("alice-smith-")
+    assert is_valid_username_format(seeded)
+
+    # Seeds that slugify to fewer than 3 chars fall back to a generated name:
+    # adjective-noun-number, never a suffixed version of the short seed.
+    for seed in (None, "", "!!!", "ab"):
+        candidate = _random_candidate(seed)
+        assert is_valid_username_format(candidate)
+        assert re.fullmatch(r"[a-z]+-[a-z]+-\d{3}", candidate), candidate

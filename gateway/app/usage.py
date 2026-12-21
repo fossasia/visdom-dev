@@ -19,7 +19,19 @@ from sqlalchemy.orm import Session
 
 from app import bypass, invites
 from app.billing import LIMIT_KEYS, get_plan
-from app.models import APIKey, Membership, User, Workspace, WorkspaceInvite, WorkspaceUsageHour, utcnow
+from app.models import (
+    APIKey,
+    Membership,
+    User,
+    Workspace,
+    WorkspaceInvite,
+    WorkspaceInviteSend,
+    WorkspaceUsageHour,
+    utcnow,
+)
+
+# Maximum invite emails one workspace may send in a rolling 24-hour window.
+DAILY_INVITE_LIMIT = 50
 
 
 def owned_workspace_ids(db: Session, user: User, include_trashed: bool = False) -> list:
@@ -90,6 +102,34 @@ def invites_waiting_in(db: Session, workspace_id) -> int:
     unanswered = _unanswered(db, Membership.workspace_id == workspace_id)
     unregistered = _unregistered(db, WorkspaceInvite.workspace_id == workspace_id)
     return unanswered + unregistered
+
+
+def invites_sent_last_24h(db: Session, workspace_id) -> int:
+    """Count invite emails sent by one workspace in the last 24 hours."""
+    since = utcnow() - datetime.timedelta(hours=24)
+    return (
+        db.query(WorkspaceInviteSend)
+        .filter(
+            WorkspaceInviteSend.workspace_id == workspace_id,
+            WorkspaceInviteSend.sent_at >= since,
+        )
+        .count()
+    )
+
+
+def refuse_if_daily_invite_limit_reached(db: Session, owner: User, workspace_id) -> None:
+    """Raise a 429 if the workspace has hit the daily invite cap (bypasses exempt)."""
+    if bypass.applies_to(db, owner):
+        return
+    sent = invites_sent_last_24h(db, workspace_id)
+    if sent >= DAILY_INVITE_LIMIT:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"This workspace has sent {DAILY_INVITE_LIMIT} invite emails in the last "
+                "24 hours. Please try again tomorrow."
+            ),
+        )
 
 
 def seats_held(db: Session, user: User) -> int:
