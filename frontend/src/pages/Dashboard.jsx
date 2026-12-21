@@ -191,6 +191,7 @@ fetchWorkspaces();
 
   const needsWorkspace = WORKSPACE_SCOPED_TABS.has(activeTab) && !activeWorkspace;
   const canVisualize = Boolean(activeWorkspace) && activeWorkspace.is_active !== false;
+  const retryWorkspaces = () => fetchWorkspaces(true);
 
   return (
     <div className="gc-shell">
@@ -200,15 +201,16 @@ fetchWorkspaces();
           <span>visdom</span>
         </a>
 
-        {!workspacesLoading && (
-          <WorkspaceSwitcher
-            workspaces={workspaces}
-            activeWorkspace={activeWorkspace}
-            onSwitch={setActiveWorkspace}
-            onCreated={handleWorkspaceCreated}
-            onWorkspaceUpdated={handleWorkspaceUpdated}
-          />
-        )}
+        <WorkspaceSwitcher
+          workspaces={workspaces}
+          activeWorkspace={activeWorkspace}
+          isLoading={workspacesLoading}
+          loadError={workspacesError}
+          onRetry={retryWorkspaces}
+          onSwitch={setActiveWorkspace}
+          onCreated={handleWorkspaceCreated}
+          onWorkspaceUpdated={handleWorkspaceUpdated}
+        />
 
         <nav className="gc-sidebar-nav">
           {TABS.map((tab) => {
@@ -280,7 +282,7 @@ fetchWorkspaces();
         {workspacesError && (
           <div className="gc-form-error gc-flex-row-center" role="alert">
             <span>{workspacesError}</span>
-            <button className="gc-btn" onClick={() => fetchWorkspaces(true)} type="button">
+            <button className="gc-btn" onClick={retryWorkspaces} type="button">
               Retry
             </button>
           </div>

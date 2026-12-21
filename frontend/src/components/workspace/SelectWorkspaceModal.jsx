@@ -34,6 +34,9 @@ const SECTIONS = [
 const SelectWorkspaceModal = ({
   workspaces,
   activeWorkspace,
+  isLoading,
+  loadError,
+  onRetry,
   onClose,
   onSwitch,
   onCreated,
@@ -119,7 +122,16 @@ const SelectWorkspaceModal = ({
       </div>
 
       <div className="gc-ws-select-list">
-        {filtered.length === 0 ? (
+        {isLoading && (
+          <div className="gc-empty gc-border-none" role="status">Loading workspaces...</div>
+        )}
+        {!isLoading && loadError && (
+          <div className="gc-form-error gc-flex-row-center" role="alert">
+            <span>{loadError}</span>
+            <button className="gc-btn" onClick={onRetry} type="button">Retry</button>
+          </div>
+        )}
+        {filtered.length === 0 && !isLoading && !loadError ? (
           <div className="gc-empty gc-border-none">
             {workspaces.length === 0
               ? "You don't belong to any workspaces yet."
