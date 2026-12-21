@@ -28,7 +28,6 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
-    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
@@ -85,7 +84,7 @@ class User(Base):
     plot_removal_started_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        Index("ix_users_email_lower", text('lower(email) COLLATE "C"')).ddl_if(dialect="postgresql"),
+        Index("ix_users_email_lower", func.lower(email)),
         Index("ix_users_username_lower", func.lower(username), unique=True),
     )
 
@@ -192,7 +191,7 @@ class WorkspaceInvite(Base):
         Index(
             "ix_workspace_invites_workspace_email_lower",
             "workspace_id",
-            text('lower(email) COLLATE "C"'),
+            func.lower(email),
             "id",
         ).ddl_if(dialect="postgresql"),
     )

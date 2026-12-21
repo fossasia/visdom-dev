@@ -36,13 +36,13 @@ def upgrade() -> None:
             op.create_index(
                 "ix_users_email_lower",
                 "users",
-                [sa.text('lower(email) COLLATE "C"')],
+                [sa.text("lower(email)")],
                 postgresql_concurrently=True,
             )
             op.create_index(
                 "ix_workspace_invites_workspace_email_lower",
                 "workspace_invites",
-                ["workspace_id", sa.text('lower(email) COLLATE "C"'), "id"],
+                ["workspace_id", sa.text("lower(email)"), "id"],
                 postgresql_concurrently=True,
             )
     else:
