@@ -20,16 +20,19 @@ const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChang
   const confirm = useConfirm();
   const toast = useToast();
   const listingGeneration = useRef(0);
+  const workspaceIdRef = useRef(workspaceId);
+  workspaceIdRef.current = workspaceId;
 
   const fetchMembers = useCallback(async () => {
     const key = `/workspaces/${workspaceId}/members?limit=${MEMBER_PAGE_SIZE}`;
     const requestGeneration = ++listingGeneration.current;
+    const requestWorkspaceId = workspaceId;
     invalidate(`/workspaces/${workspaceId}/members`);
     setLoading(true);
     setLoadingMore(false);
     try {
       const data = await cachedGet(key, () => api.get(key).then((res) => res.data));
-      if (requestGeneration !== listingGeneration.current) return;
+      if (requestGeneration !== listingGeneration.current || requestWorkspaceId !== workspaceIdRef.current) return;
       const page = Array.isArray(data) ? { items: data, total: data.length, next_cursor: null } : data;
       setMembers(page.items);
       setTotalMembers(page.total);
@@ -37,7 +40,9 @@ const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChang
     } catch (err) {
       console.error('Error fetching members', err);
     } finally {
-      if (requestGeneration === listingGeneration.current) setLoading(false);
+      if (requestGeneration === listingGeneration.current && requestWorkspaceId === workspaceIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [workspaceId]);
 
@@ -51,15 +56,15 @@ const MembersTab = ({ workspaceId, currentUserId, isAdmin, ownerId, onOwnerChang
       const response = await api.get(
         `/workspaces/${workspaceId}/members?limit=${MEMBER_PAGE_SIZE}&cursor=${encodeURIComponent(nextCursor)}`
       );
-      if (requestGeneration !== listingGeneration.current || requestWorkspaceId !== workspaceId) return;
-      if (response.data.total !== totalMembers) {
+      if (requestGeneration !== listingGeneration.current || requestWorkspaceId !== workspaceIdRef.current) return;
+      const page = Array.isArray(response.data)
+        ? { items: response.data, total: response.data.length, next_cursor: null }
+        : response.data;
+      if (page.total !== totalMembers) {
         setLoadingMore(false);
         await fetchMembers();
         return;
       }
-      const page = Array.isArray(response.data)
-        ? { items: response.data, total: response.data.length, next_cursor: null }
-        : response.data;
       setMembers((prev) => [...prev, ...page.items]);
       setTotalMembers(page.total);
       setNextCursor(page.next_cursor);

@@ -142,6 +142,11 @@ def _decode_member_cursor(cursor: str) -> tuple[str, str, uuid.UUID]:
         ) from None
 
 
+def _member_email_sort_key(email: str) -> bytes:
+    """Match PostgreSQL's C collation ordering used by the paged queries."""
+    return email.encode("utf-8")
+
+
 def _dispatch_invite_email(to_email: str, workspace_name: str, invite_url: str) -> None:
     send_workspace_invite_email(
         to_email=to_email.strip().lower(),
@@ -441,14 +446,20 @@ def list_members(
     fetched_memberships = membership_query.order_by(member_email, Membership.user_id).limit(page_size + 1).all()
     fetched_invites = invite_query.order_by(invite_email, WorkspaceInvite.id).limit(page_size + 1).all()
     rows = [
-        (membership.user.email.lower(), 0, str(membership.user_id), "m", membership)
+        (
+            membership.user.email.lower(),
+            0,
+            membership.user_id.bytes,
+            "m",
+            membership,
+        )
         for membership in fetched_memberships
     ]
     rows.extend(
-        (invite.email.lower(), 1, str(invite.id), "i", invite)
+        (invite.email.lower(), 1, invite.id.bytes, "i", invite)
         for invite in fetched_invites
     )
-    rows.sort(key=lambda row: row[:3])
+    rows.sort(key=lambda row: (_member_email_sort_key(row[0]), row[1], row[2]))
     has_more = len(rows) > page_size
     page = rows[:page_size]
     next_cursor = None
