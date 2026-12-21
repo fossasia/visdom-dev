@@ -8,12 +8,15 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from postgres_helpers import wait_for_db_lock
 from starlette.datastructures import FormData
 
 from app import payments
 from app.admin import panel
 from app.models import Plan, Subscription, User, utcnow
+from app.routers import billing as billing_router
+from app.schemas import SubscriptionUpdate
 
 
 @pytest.fixture
@@ -109,3 +112,86 @@ def test_account_trashed_while_move_waits_keeps_its_tier(plan_db, picked):
         kind, _ = move.result(timeout=5)
         assert kind == "info"
         assert trash.get(User, user_id).tier == "pro"
+
+
+def _switch_plan(sessions, user_id, tier):
+    with sessions() as db:
+        user = db.get(User, user_id)
+        try:
+            return 200, billing_router.update_subscription(SubscriptionUpdate(tier=tier), user, db)["tier"]
+        except HTTPException as exc:
+            return exc.status_code, exc.detail
+
+
+def test_free_switch_respects_subscription_committed_while_waiting(plan_db):
+    sessions, user_id = plan_db
+    with sessions.begin() as db:
+        db.get(User, user_id).tier = "enterprise"
+
+    with ThreadPoolExecutor() as pool, sessions() as webhook:
+        webhook.get(User, user_id, with_for_update=True)
+        switch = pool.submit(_switch_plan, sessions, user_id, "free")
+        wait_for_db_lock(webhook, switch)
+        payments.record(webhook, _subscription(user_id))
+        status_code, detail = switch.result(timeout=5)
+        assert status_code == 409 and "paid plan" in detail
+        assert webhook.get(User, user_id).tier == "pro"
+
+
+@pytest.mark.parametrize(
+    ("change", "expected_status"),
+    [("archived", 422), ("hidden", 422), ("priced", 402)],
+)
+def test_free_switch_refuses_plan_changed_while_waiting(plan_db, change, expected_status):
+    sessions, user_id = plan_db
+    with sessions.begin() as db:
+        db.get(User, user_id).tier = "free"
+        db.add(
+            Plan(
+                id="starter",
+                name="Starter",
+                price=0,
+                sort_order=3,
+                is_public=True,
+                limits={
+                    "workspaces": 2,
+                    "members": 3,
+                    "api_keys": 2,
+                    "storage_mb": 1024,
+                    "workspace_storage_mb": 1024,
+                },
+                features=[],
+            )
+        )
+
+    with ThreadPoolExecutor() as pool, sessions() as editor:
+        plan = editor.get(Plan, "starter")
+        if change == "archived":
+            plan.archived_at = utcnow()
+        elif change == "hidden":
+            plan.is_public = False
+        else:
+            plan.price = 50
+        editor.flush()
+        switch = pool.submit(_switch_plan, sessions, user_id, "starter")
+        wait_for_db_lock(editor, switch)
+        editor.commit()
+        status_code, _ = switch.result(timeout=5)
+        assert status_code == expected_status
+        assert editor.get(User, user_id).tier == "free"
+
+
+def test_free_switch_for_account_trashed_while_waiting_is_refused(plan_db):
+    sessions, user_id = plan_db
+    with sessions.begin() as db:
+        db.get(User, user_id).tier = "enterprise"
+
+    with ThreadPoolExecutor() as pool, sessions() as trash:
+        trash.get(User, user_id).trashed_at = utcnow()
+        trash.flush()
+        switch = pool.submit(_switch_plan, sessions, user_id, "free")
+        wait_for_db_lock(trash, switch)
+        trash.commit()
+        status_code, _ = switch.result(timeout=5)
+        assert status_code == 400
+        assert trash.get(User, user_id).tier == "enterprise"
