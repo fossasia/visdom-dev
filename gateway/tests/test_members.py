@@ -389,6 +389,14 @@ def test_list_members_paginates_members_and_invites(client, db_session, make_use
     assert len({member["email"] for member in paged_items}) == 5
 
 
+def test_member_listing_uses_codepoint_email_order_for_cursor_pages():
+    from app.routers.workspaces import _member_email_sort_key
+
+    emails = ["aa@example.com", "a-b@example.com"]
+
+    assert sorted(emails, key=_member_email_sort_key) == ["a-b@example.com", "aa@example.com"]
+
+
 def test_list_members_is_bounded_and_does_not_query_users_per_member(
     client, db_session, make_user, make_workspace
 ):

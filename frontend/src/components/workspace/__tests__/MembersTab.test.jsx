@@ -381,6 +381,49 @@ describe('MembersTab', () => {
         );
     });
 
+    it('ignores a deferred next page after switching workspaces', async () => {
+        const user = userEvent.setup();
+        const additionalMember = {
+            user_id: 'user-3',
+            email: 'third@example.com',
+            role: 'member',
+            status: 'active',
+        };
+        let resolveSecondPage;
+        const secondPage = new Promise((resolve) => {
+            resolveSecondPage = resolve;
+        });
+        mockGet
+            .mockResolvedValueOnce({ data: memberPage(members, 3, 'next-cursor') })
+            .mockReturnValueOnce(secondPage)
+            .mockResolvedValueOnce({ data: memberPage([{ ...members[0], email: 'beta@example.com' }]) });
+
+        const { rerender } = render(
+            <MembersTab
+                workspaceId="workspace-1"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        await user.click(await screen.findByRole('button', { name: 'Load more (2 of 3)' }));
+        rerender(
+            <MembersTab
+                workspaceId="workspace-2"
+                currentUserId="user-1"
+                isAdmin
+                ownerId="user-1"
+            />,
+        );
+
+        expect(await screen.findByText(/beta@example\.com/)).toBeInTheDocument();
+        resolveSecondPage({ data: memberPage([additionalMember], 3) });
+
+        await waitFor(() => expect(screen.queryByText('third@example.com')).not.toBeInTheDocument());
+        expect(screen.getByText('Members (1)')).toBeInTheDocument();
+    });
+
 
 
     it('shows an empty state when there are no members', async () => {
