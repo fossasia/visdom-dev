@@ -84,6 +84,7 @@ class User(Base):
     plot_removal_started_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
+        Index("ix_users_email_lower", func.lower(email)),
         Index("ix_users_username_lower", func.lower(username), unique=True),
     )
 
@@ -167,6 +168,7 @@ class Membership(Base):
 
     __table_args__ = (
         Index("ix_memberships_status_invited_at", "status", "invited_at"),
+        Index("ix_memberships_workspace_user", "workspace_id", "user_id"),
     )
 
     user = relationship("User", back_populates="memberships")
@@ -185,8 +187,14 @@ class WorkspaceInvite(Base):
 
     __table_args__ = (
         UniqueConstraint("workspace_id", "email", name="uq_workspace_invites_workspace_email"),
+        Index("ix_workspace_invites_workspace_id", "workspace_id", "id"),
+        Index(
+            "ix_workspace_invites_workspace_email_lower",
+            "workspace_id",
+            func.lower(email),
+            "id",
+        ).ddl_if(dialect="postgresql"),
     )
-
     workspace = relationship("Workspace")
 
 
