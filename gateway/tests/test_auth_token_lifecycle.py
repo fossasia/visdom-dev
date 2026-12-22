@@ -12,7 +12,7 @@ import uuid
 import jwt
 
 from app.config import settings
-from app.models import User
+from app.models import AuthSession, User
 from app.security import (
     create_access_token,
     create_refresh_token,
@@ -41,7 +41,9 @@ def _refresh_token(user_id, *, token_version=0, expires_delta=None):
     )
 
 
-def test_issued_tokens_have_distinct_types_and_expected_claims(client, make_user):
+def test_issued_tokens_have_distinct_types_and_expected_claims(
+    client, make_user, db_session
+):
     user = make_user(email="token-claims@example.com")
 
     response = client.post(
@@ -52,11 +54,16 @@ def test_issued_tokens_have_distinct_types_and_expected_claims(client, make_user
 
     access = decode_token(response.json()["access_token"])
     refresh = decode_token(client.cookies.get("refresh_token"))
+    auth_session = db_session.get(AuthSession, uuid.UUID(access["sid"]))
 
     assert access["type"] == "access"
     assert refresh["type"] == "refresh"
     assert access["sub"] == refresh["sub"] == user["id"]
     assert access["tv"] == refresh["tv"] == 0
+    assert auth_session is not None
+    assert auth_session.user_id == uuid.UUID(user["id"])
+    assert access["sid"] == refresh["sid"] == str(auth_session.id)
+    assert access["sg"] == refresh["sg"] == auth_session.generation == 0
     assert access["exp"] > access["iat"] if "iat" in access else access["exp"] > 0
 
 
@@ -147,14 +154,19 @@ def test_refresh_rotates_both_tokens_and_new_access_token_is_usable(client, make
     make_user(email="refresh-rotation@example.com")
     original_refresh = client.cookies.get("refresh_token")
     assert original_refresh
+    original_claims = decode_token(original_refresh)
 
     response = client.post(f"{AUTH}/refresh")
     assert response.status_code == 200
     new_access = response.json()["access_token"]
     new_refresh = client.cookies.get("refresh_token")
+    new_access_claims = decode_token(new_access)
+    new_refresh_claims = decode_token(new_refresh)
 
     assert new_access
     assert new_refresh
+    assert new_access_claims["sid"] == new_refresh_claims["sid"] == original_claims["sid"]
+    assert new_access_claims["sg"] == new_refresh_claims["sg"] == original_claims["sg"] + 1
     assert client.get(f"{AUTH}/me", headers={"Authorization": f"Bearer {new_access}"}).status_code == 200
     assert "refresh_token=" in "\n".join(response.headers.get_list("set-cookie"))
 
