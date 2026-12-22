@@ -34,9 +34,12 @@ def _access_token(user_id, *, token_version=0, expires_delta=None):
     )
 
 
-def _refresh_token(user_id, *, token_version=0, expires_delta=None):
+def _refresh_token(user_id, *, token_version=0, expires_delta=None, sid=None, sg=None):
+    claims = {"sub": str(user_id), "tv": token_version}
+    if sid is not None:
+        claims.update({"sid": str(sid), "sg": sg})
     return create_refresh_token(
-        {"sub": str(user_id), "tv": token_version},
+        claims,
         expires_delta=expires_delta,
     )
 
@@ -139,10 +142,14 @@ def test_refresh_requires_a_refresh_token_and_rejects_access_token(client, make_
 
 def test_refresh_rejects_expired_malformed_and_unknown_user_tokens(client, make_user):
     user = make_user(email="refresh-boundaries@example.com")
+    current = decode_token(client.cookies.get("refresh_token"))
     cases = [
         "not-a-jwt",
-        _refresh_token(user["id"], expires_delta=datetime.timedelta(seconds=-1)),
-        _refresh_token(uuid.uuid4()),
+        _refresh_token(
+            user["id"], expires_delta=datetime.timedelta(seconds=-1),
+            sid=current["sid"], sg=current["sg"],
+        ),
+        _refresh_token(uuid.uuid4(), sid=uuid.uuid4(), sg=0),
     ]
 
     for token in cases:
@@ -210,6 +217,10 @@ def test_refresh_retries_the_same_operation_after_a_lost_response(client, make_u
     _refresh_cookie(client, original_refresh)
     retry = client.post(f"{AUTH}/refresh", headers={"X-Refresh-Request-ID": request_id})
     assert retry.status_code == 200
+    first_claims = decode_token(first.json()["access_token"])
+    retry_claims = decode_token(retry.json()["access_token"])
+    assert retry_claims["sid"] == first_claims["sid"]
+    assert retry_claims["sg"] == first_claims["sg"]
 
 
 def test_login_normalizes_email_and_returns_no_session_on_bad_password(client):
@@ -263,13 +274,21 @@ def test_cookie_attributes_and_paths_separate_refresh_and_access_tokens(client, 
         f"{AUTH}/login",
         data={"username": "cookie-attributes@example.com", "password": "securepassword"},
     )
-    set_cookie = "\n".join(response.headers.get_list("set-cookie"))
-    assert "refresh_token=" in set_cookie
-    assert "session_token=" in set_cookie
-    assert "HttpOnly" in set_cookie
-    assert "SameSite=lax" in set_cookie
-    assert f"Path={AUTH}" in set_cookie
-    assert "Path=/;" in set_cookie
+    cookies = {}
+    for header in response.headers.get_list("set-cookie"):
+        name, attributes = header.split(";", 1)
+        cookie_name = name.split("=", 1)[0]
+        cookies[cookie_name] = attributes
+    assert "refresh_token" in cookies
+    assert "session_token" in cookies
+    assert "HttpOnly" in cookies["refresh_token"]
+    assert "HttpOnly" in cookies["session_token"]
+    assert "SameSite=lax" in cookies["refresh_token"]
+    assert "SameSite=lax" in cookies["session_token"]
+    assert f"Path={AUTH}" in cookies["refresh_token"]
+    assert "Path=/" in cookies["session_token"]
+    assert f"Path={AUTH}" not in cookies["session_token"]
+    assert "Path=/;" not in cookies["refresh_token"]
 
 
 def test_logout_revokes_tokens_even_when_replayed_after_cookie_clear(client, make_user):
