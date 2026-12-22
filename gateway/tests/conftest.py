@@ -98,9 +98,16 @@ def make_user(client, db_session):
             payload["username"] = username
         registered = client.post("/api/v1/auth/register", json=payload)
         assert registered.status_code == 201, registered.text
+        # Most existing tests exercise workspace behavior, not the new email
+        # delivery flow. Dedicated verification tests cover the unverified path.
+        from app.models import User
+        record = db_session.query(User).filter(User.email == email).first()
+        record.email_verified = True
+        db_session.commit()
+        from app.routers.auth import _attach_pending_invites
+        _attach_pending_invites(db_session, record)
+        db_session.commit()
         if tier is not None:
-            from app.models import User
-
             record = db_session.query(User).filter(User.email == email).first()
             record.tier = tier
             db_session.commit()

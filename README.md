@@ -104,7 +104,7 @@ More on running it:
 | [deploy/CLEANUP.md](deploy/CLEANUP.md) | the weekly Docker build cleanup |
 | [deploy/MONITORING.md](deploy/MONITORING.md) | health checks and what to do when one fails |
 
-Optional settings in `.env`: `SMTP_*` and `MAIL_FROM` for sending email (without them nothing is sent: invites are only logged, and the forgot-password form says email is unavailable), `SUPPORT_CONTACT` for the contact button, and the `RETENTION_*` settings described in `.env.docker.example`.
+Optional settings in `.env`: `SMTP_*` and `MAIL_FROM` for sending email (without them nothing is sent: invites and email-verification links are only logged, and the forgot-password form says email is unavailable), `EMAIL_VERIFICATION_MINUTES` and `EMAIL_VERIFICATION_RESENDS_PER_HOUR` for verification-link lifetime and resend limits, `SUPPORT_CONTACT` for the contact button, and the `RETENTION_*` settings described in `.env.docker.example`.
 
 ### The staff console
 

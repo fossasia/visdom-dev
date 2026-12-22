@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = ""
     MAIL_FROM: str = ""
     MAIL_FROM_NAME: str = "Visdom"
+    EMAIL_VERIFICATION_MINUTES: int = 30
+    EMAIL_VERIFICATION_RESENDS_PER_HOUR: int = 5
 
     model_config = SettingsConfigDict(env_file=".env")
 

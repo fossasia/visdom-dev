@@ -4,6 +4,9 @@ Authentication router handling user registration, logins, JWT refresh rotation, 
 """
 
 import contextlib
+import datetime
+import hashlib
+import secrets
 import uuid
 
 import jwt
@@ -33,13 +36,15 @@ from app.dependencies import (
     resolve_active_api_key,
     user_for_access_token,
 )
-from app.models import APIKey, Membership, Plan, User, WorkspaceInvite, utcnow
+from app.models import APIKey, EmailVerificationToken, Membership, Plan, User, WorkspaceInvite, utcnow
 from app.schemas import (
     MIN_PASSWORD_LENGTH,
     AccountDeletionRequest,
     DeletionPreview,
     DeletionScheduled,
     DeletionWorkspace,
+    EmailVerificationRequest,
+    EmailVerificationResponse,
     GeneratedUsernameResponse,
     PasswordChange,
     PasswordResetConfirm,
@@ -70,11 +75,56 @@ from app.username import (
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 _STAFF_PASSWORD_DETAIL = f"Staff accounts need a password of at least {STAFF_MIN_PASSWORD} characters."
+_VERIFICATION_TOKEN_BYTES = 32
+
+
+def _verification_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _aware(value: datetime.datetime) -> datetime.datetime:
+    return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
+
+
+def _issue_verification(db: Session, user: User) -> bool:
+    """Invalidate old links, store only a hash, and send the new link."""
+    now = utcnow()
+    db.query(EmailVerificationToken).filter(
+        EmailVerificationToken.user_id == user.id,
+        EmailVerificationToken.used_at.is_(None),
+    ).update({EmailVerificationToken.used_at: now}, synchronize_session=False)
+    token = secrets.token_urlsafe(_VERIFICATION_TOKEN_BYTES)
+    db.add(EmailVerificationToken(
+        user_id=user.id,
+        token_hash=_verification_hash(token),
+        expires_at=now + datetime.timedelta(minutes=settings.EMAIL_VERIFICATION_MINUTES),
+    ))
+    db.commit()
+    url = f"{settings.FRONTEND_URL}/verify-email?token={token}"
+    outbound.send_email_verification_email(user.email, url, settings.EMAIL_VERIFICATION_MINUTES)
+    return outbound.configured()
+
+
+def _attach_pending_invites(db: Session, user: User) -> None:
+    pending = db.query(WorkspaceInvite).filter(WorkspaceInvite.email == user.email).all()
+    for invite in pending:
+        if invites.is_expired(invite.created_at):
+            db.delete(invite)
+            continue
+        existing = db.query(Membership).filter(
+            Membership.user_id == user.id, Membership.workspace_id == invite.workspace_id
+        ).first()
+        if existing is None:
+            db.add(Membership(
+                user_id=user.id, workspace_id=invite.workspace_id, role=invite.role,
+                status="pending_acceptance", invited_at=invite.created_at,
+            ))
+        db.delete(invite)
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 def register(user_in: UserCreate, db: Session = Depends(get_db)):
-    """Create an account and turn its unexpired email invites into pending memberships."""
+    """Create an account and email a single-use address verification link."""
     email = user_in.email.strip().lower()
     existing_user = db.query(User).filter(User.email == email).first()
     if existing_user:
@@ -100,25 +150,50 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
     commit_or_conflict(db, "That email or username was just taken. Please try again.")
     db.refresh(new_user)
 
-    pending_invites = db.query(WorkspaceInvite).filter(WorkspaceInvite.email == new_user.email).all()
-    for invite in pending_invites:
-        if invites.is_expired(invite.created_at):
-            db.delete(invite)
-            continue
-        db.add(
-            Membership(
-                user_id=new_user.id,
-                workspace_id=invite.workspace_id,
-                role=invite.role,
-                status="pending_acceptance",
-                invited_at=invite.created_at,
-            )
-        )
-        db.delete(invite)
-    if pending_invites:
-        db.commit()
-
+    _issue_verification(db, new_user)
     return new_user
+
+
+@router.post("/verify-email", response_model=EmailVerificationResponse)
+def verify_email(body: EmailVerificationRequest, db: Session = Depends(get_db)):
+    """Verify an address and attach its still-pending workspace invitations."""
+    record = (
+        db.query(EmailVerificationToken)
+        .filter(EmailVerificationToken.token_hash == _verification_hash(body.token))
+        .first()
+    )
+    now = utcnow()
+    if record is None or record.used_at is not None or _aware(record.expires_at) <= now:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This verification link is invalid or expired.",
+        )
+    record.used_at = now
+    record.user.email_verified = True
+    _attach_pending_invites(db, record.user)
+    db.commit()
+    return {"email_enabled": outbound.configured(), "verified": True, "support_contact": settings.SUPPORT_CONTACT}
+
+
+@router.post("/verify-email/resend", response_model=EmailVerificationResponse)
+def resend_verification(
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    """Send a replacement link, with a small per-account hourly limit."""
+    if current_user.email_verified:
+        return {"email_enabled": outbound.configured(), "verified": True, "support_contact": settings.SUPPORT_CONTACT}
+    since = utcnow() - datetime.timedelta(hours=1)
+    sent = db.query(EmailVerificationToken).filter(
+        EmailVerificationToken.user_id == current_user.id,
+        EmailVerificationToken.created_at >= since,
+    ).count()
+    if sent >= settings.EMAIL_VERIFICATION_RESENDS_PER_HOUR:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many verification emails. Try again later.",
+        )
+    enabled = _issue_verification(db, current_user)
+    return {"email_enabled": enabled, "verified": False, "support_contact": settings.SUPPORT_CONTACT}
 
 
 @router.get("/username-availability", response_model=UsernameAvailabilityResponse)

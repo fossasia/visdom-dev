@@ -258,14 +258,14 @@ def _drop_expired_invite(
     before = invites.cutoff()
     if before is None:
         return
-    if invitee:
+    if invitee and invitee.email_verified:
         db.query(Membership).filter(
             Membership.workspace_id == workspace_id,
             Membership.user_id == invitee.id,
             Membership.status == "pending_acceptance",
             Membership.invited_at < before,
         ).delete(synchronize_session="fetch")
-    else:
+    if not invitee or not invitee.email_verified:
         db.query(WorkspaceInvite).filter(
             WorkspaceInvite.workspace_id == workspace_id,
             WorkspaceInvite.email == email,
@@ -294,7 +294,7 @@ def invite_member(
 
     refuse_if_no_seat(db, _owner_of(db, workspace) or current_user)
 
-    if invitee:
+    if invitee and invitee.email_verified:
         if _get_membership(db, workspace_id, invitee.id):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -631,6 +631,12 @@ def accept_invite(
     race and the pending row is gone before the write commits, the response is
     the same expired-invite refusal rather than a stale-row error.
     """
+    if not current_user.email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Verify your email address before accepting workspace invitations.",
+        )
+
     membership = (
         db.query(Membership)
         .filter(Membership.workspace_id == workspace_id, Membership.user_id == current_user.id)

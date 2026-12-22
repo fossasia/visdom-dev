@@ -431,8 +431,8 @@ def test_accepting_while_the_sweep_deletes_the_row_is_expired_not_a_server_error
     import app.routers.workspaces as workspaces
 
     with _separate_database(tmp_path) as (client, SessionLocal):
-        owner = _registered(client)
-        invitee = _registered(client)
+        owner = _registered(client, SessionLocal)
+        invitee = _registered(client, SessionLocal)
         _promote(SessionLocal, owner["email"])
         created = client.post(
             "/api/v1/workspaces",
@@ -475,7 +475,7 @@ def test_accepting_while_the_sweep_deletes_the_row_is_expired_not_a_server_error
         assert left == 0
 
 
-def _registered(client):
+def _registered(client, session_maker=None):
     """Create a signed-in user on whatever database this client is using."""
     email = f"race-{uuid.uuid4().hex[:8]}@example.com"
     registered = client.post(
@@ -483,6 +483,15 @@ def _registered(client):
         json={"email": email, "password": "securepassword"},
     )
     assert registered.status_code == 201, registered.text
+    if session_maker is not None:
+        from app.models import User
+
+        db = session_maker()
+        try:
+            db.query(User).filter(User.email == email).one().email_verified = True
+            db.commit()
+        finally:
+            db.close()
     logged_in = client.post(
         "/api/v1/auth/login",
         data={"username": email, "password": "securepassword"},
@@ -518,8 +527,8 @@ def test_a_stale_write_that_leaves_the_invite_is_not_reported_as_expired(tmp_pat
     from sqlalchemy.orm.exc import StaleDataError
 
     with _separate_database(tmp_path) as (client, SessionLocal):
-        owner = _registered(client)
-        invitee = _registered(client)
+        owner = _registered(client, SessionLocal)
+        invitee = _registered(client, SessionLocal)
         _promote(SessionLocal, owner["email"])
         created = client.post(
             "/api/v1/workspaces",
