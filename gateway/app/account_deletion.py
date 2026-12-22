@@ -76,8 +76,23 @@ def standing(db: Session, user: User) -> dict:
         .all()
     )
     blockers, leaving_with = [], []
+    workspace_ids = [workspace.id for workspace, _mine in rows]
+    others_by_workspace = {workspace_id: [] for workspace_id in workspace_ids}
+    if workspace_ids:
+        others = (
+            db.query(Membership)
+            .filter(
+                Membership.workspace_id.in_(workspace_ids),
+                Membership.user_id != user.id,
+                Membership.status == "active",
+            )
+            .all()
+        )
+        for membership in others:
+            others_by_workspace[membership.workspace_id].append(membership)
+
     for workspace, mine in rows:
-        others = _others(db, workspace.id, user.id)
+        others = others_by_workspace[workspace.id]
         if not others:
             leaving_with.append(workspace)
         elif workspace.created_by == user.id:

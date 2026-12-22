@@ -59,6 +59,78 @@ def test_preview_lists_what_goes_with_the_account(client, make_user, make_worksp
     assert [ws["id"] for ws in preview["leaving_with"]] == [alone["id"]]
 
 
+def test_standing_batches_other_active_membership_queries(make_user, db_session):
+    from sqlalchemy import event
+
+    user = make_user()
+    other = make_user()
+    account = _record(db_session, user)
+    other_account = _record(db_session, other)
+
+    owned_team = Workspace(
+        name="A owned team",
+        slug=f"standing-{uuid.uuid4().hex}",
+        created_by=account.id,
+    )
+    only_admin = Workspace(
+        name="B only admin",
+        slug=f"standing-{uuid.uuid4().hex}",
+        created_by=other_account.id,
+    )
+    alone = Workspace(
+        name="C alone",
+        slug=f"standing-{uuid.uuid4().hex}",
+        created_by=other_account.id,
+    )
+    shared_member = Workspace(
+        name="D shared member",
+        slug=f"standing-{uuid.uuid4().hex}",
+        created_by=other_account.id,
+    )
+    db_session.add_all([owned_team, only_admin, alone, shared_member])
+    db_session.flush()
+    db_session.add_all(
+        [
+            Membership(user_id=account.id, workspace_id=owned_team.id, role="admin", status="active"),
+            Membership(user_id=other_account.id, workspace_id=owned_team.id, role="member", status="active"),
+            Membership(user_id=account.id, workspace_id=only_admin.id, role="admin", status="active"),
+            Membership(user_id=other_account.id, workspace_id=only_admin.id, role="member", status="active"),
+            Membership(user_id=account.id, workspace_id=alone.id, role="member", status="active"),
+            Membership(user_id=account.id, workspace_id=shared_member.id, role="member", status="active"),
+            Membership(user_id=other_account.id, workspace_id=shared_member.id, role="admin", status="active"),
+        ]
+    )
+    db_session.commit()
+
+    statements = []
+    engine = db_session.get_bind()
+
+    def capture_other_members(_connection, _cursor, statement, _parameters, _context, _executemany):
+        lowered = statement.lower()
+        if lowered.lstrip().startswith("select") and "memberships.user_id !=" in lowered:
+            statements.append(lowered)
+
+    event.listen(engine, "before_cursor_execute", capture_other_members)
+    try:
+        result = account_deletion.standing(db_session, account)
+    finally:
+        event.remove(engine, "before_cursor_execute", capture_other_members)
+
+    assert [(workspace.id, reason) for workspace, reason in result["blockers"]] == [
+        (owned_team.id, "you own it. Make another member the owner from the Members tab."),
+        (only_admin.id, "you are its only admin. Make another member an admin from the Members tab."),
+    ]
+    assert [workspace.id for workspace in result["leaving_with"]] == [alone.id]
+    assert len(statements) == 1
+    assert "memberships.workspace_id in" in statements[0]
+
+    empty_user = make_user()
+    assert account_deletion.standing(db_session, _record(db_session, empty_user)) == {
+        "blockers": [],
+        "leaving_with": [],
+    }
+
+
 def test_an_owner_with_a_team_must_hand_over_first(client, make_user, make_workspace, add_member):
     owner = make_user()
     member = make_user()
