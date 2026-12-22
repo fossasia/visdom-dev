@@ -13,11 +13,113 @@ const resetClientState = () => {
 
 const AUTH_CHECK_TIMEOUT_MS = 10000;
 
+let refreshPromise = null;
+const refreshChannel = typeof BroadcastChannel === 'undefined'
+  ? null
+  : new BroadcastChannel('visdom-auth-refresh');
+
+const peerRefreshState = {
+  active: false,
+  succeededAt: 0,
+  result: null,
+};
+const peerRefreshWaiters = new Set();
+
+refreshChannel?.addEventListener('message', (event) => {
+  if (event.data?.type === 'refresh-started') {
+    peerRefreshState.active = true;
+    peerRefreshState.succeededAt = 0;
+    peerRefreshState.result = null;
+  } else if (event.data?.type === 'refresh-succeeded') {
+    peerRefreshState.active = false;
+    peerRefreshState.succeededAt = Date.now();
+    peerRefreshState.result = event.data;
+    for (const waiter of peerRefreshWaiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(event.data);
+    }
+    peerRefreshWaiters.clear();
+  }
+});
+
+const refreshRequestId = () => {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi?.randomUUID) return cryptoApi.randomUUID();
+
+  const bytes = new Uint8Array(16);
+  if (cryptoApi?.getRandomValues) cryptoApi.getRandomValues(bytes);
+  else bytes.forEach((_, index) => { bytes[index] = Math.floor(Math.random() * 256); });
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
+
+const waitForPeerRefresh = (requestStartedAt) => {
+  if (!refreshChannel || !peerRefreshState.active) {
+    return peerRefreshState.succeededAt >= requestStartedAt
+      ? Promise.resolve(peerRefreshState.result)
+      : Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const waiter = {
+      resolve,
+      timer: setTimeout(() => {
+        peerRefreshWaiters.delete(waiter);
+        resolve(null);
+      }, AUTH_CHECK_TIMEOUT_MS),
+    };
+    peerRefreshWaiters.add(waiter);
+  });
+};
+
+const refreshSession = () => {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    const requestStartedAt = Date.now();
+    const requestId = refreshRequestId();
+    const config = {
+      withCredentials: true,
+      timeout: AUTH_CHECK_TIMEOUT_MS,
+      headers: { 'X-Refresh-Request-ID': requestId },
+    };
+    try {
+      refreshChannel?.postMessage({ type: 'refresh-started' });
+      const response = await axios.post('/api/v1/auth/refresh', {}, config);
+      refreshChannel?.postMessage({ type: 'refresh-succeeded', accessToken: response.data.access_token });
+      return response;
+    } catch (error) {
+      if (error.response?.status === 401) {
+        const peer = await waitForPeerRefresh(requestStartedAt);
+        if (peer?.accessToken) return { data: { access_token: peer.accessToken } };
+        throw error;
+      }
+      if (error.response || !['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(error.code)) {
+        throw error;
+      }
+      // The commit may have succeeded even if its response was lost. Reusing
+      // the same operation ID safely returns that committed replacement.
+      try {
+        const retry = await axios.post('/api/v1/auth/refresh', {}, config);
+        refreshChannel?.postMessage({ type: 'refresh-succeeded', accessToken: retry.data.access_token });
+        return retry;
+      } catch (retryError) {
+        if (retryError.response?.status === 401) {
+          const peer = await waitForPeerRefresh(requestStartedAt);
+          if (peer?.accessToken) return { data: { access_token: peer.accessToken } };
+        }
+        throw retryError;
+      }
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+  return refreshPromise;
+};
+
 async function restoreSession() {
   try {
-    const refreshed = await axios.post('/api/v1/auth/refresh', {}, {
-      withCredentials: true, timeout: AUTH_CHECK_TIMEOUT_MS,
-    });
+    const refreshed = await refreshSession();
     const token = refreshed.data.access_token;
     const profile = await axios.get('/api/v1/auth/me', {
       headers: { Authorization: `Bearer ${token}` },
@@ -70,7 +172,7 @@ export const AuthProvider = ({ children }) => {
         if (error.response?.status === 401 && !originalRequest._retry) {
           originalRequest._retry = true;
           try {
-            const refreshResponse = await axios.post('/api/v1/auth/refresh', {}, { withCredentials: true, timeout: AUTH_CHECK_TIMEOUT_MS });
+            const refreshResponse = await refreshSession();
             const newAccessToken = refreshResponse.data.access_token;
             
             setAccessToken(newAccessToken);
