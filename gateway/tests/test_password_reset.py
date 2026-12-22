@@ -21,7 +21,11 @@ AUTH = "/api/v1/auth"
 def outbox(monkeypatch):
     sent = []
     monkeypatch.setattr(outbound, "configured", lambda: True)
-    monkeypatch.setattr(outbound, "send_later", lambda to, subject, body: sent.append((to, body)))
+    monkeypatch.setattr(
+        outbound,
+        "send_later",
+        lambda to, subject, body: sent.append((to, body)) if subject.startswith("Reset") else None,
+    )
     return sent
 
 

@@ -89,7 +89,11 @@ def test_being_signed_in_is_needed_to_change_it(client):
 def test_changing_it_kills_any_reset_link_already_sent(client, db_session, make_user, monkeypatch):
     sent = []
     monkeypatch.setattr(outbound, "configured", lambda: True)
-    monkeypatch.setattr(outbound, "send_later", lambda to, subject, body: sent.append(body))
+    monkeypatch.setattr(
+        outbound,
+        "send_later",
+        lambda to, subject, body: sent.append(body) if subject.startswith("Reset") else None,
+    )
     user = make_user()
     client.post(f"{AUTH}/forgot-password", json={"email": user["email"]})
     token = re.search(r"/reset-password#token=(\S+)", sent[0]).group(1)

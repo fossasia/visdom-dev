@@ -26,10 +26,14 @@ def upgrade() -> None:
         sa.Column("used_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("token_hash"),
     )
     op.create_index("ix_email_verification_tokens_user_id", "email_verification_tokens", ["user_id"])
-    op.create_index("ix_email_verification_tokens_token_hash", "email_verification_tokens", ["token_hash"])
+    op.create_index(
+        "ix_email_verification_tokens_token_hash",
+        "email_verification_tokens",
+        ["token_hash"],
+        unique=True,
+    )
 
 
 def downgrade() -> None:
