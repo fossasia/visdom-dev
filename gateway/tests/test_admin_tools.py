@@ -480,9 +480,10 @@ def test_expired_links_filter_by_strict_cutoff_in_sql(admin_client, monkeypatch)
     statements = []
     engine = db.get_bind()
 
-    def capture_select(_connection, _cursor, statement, _parameters, _context, _executemany):
-        if "shared_links" in statement.lower():
-            statements.append(statement.lower())
+    def capture_select(_connection, _cursor, statement, parameters, _context, _executemany):
+        lowered = statement.lower()
+        if lowered.lstrip().startswith("select") and "shared_links" in lowered:
+            statements.append((lowered, parameters))
 
     event.listen(engine, "before_cursor_execute", capture_select)
     try:
@@ -491,7 +492,33 @@ def test_expired_links_filter_by_strict_cutoff_in_sql(admin_client, monkeypatch)
         event.remove(engine, "before_cursor_execute", capture_select)
 
     assert [link.id for link in found] == [expired.id]
-    assert any("shared_links.expires_at <" in statement for statement in statements)
+    matching = [
+        parameters
+        for statement, parameters in statements
+        if "shared_links.expires_at <" in statement
+    ]
+    assert matching
+
+    def is_cutoff(value):
+        if isinstance(value, str):
+            try:
+                value = datetime.datetime.fromisoformat(value)
+            except ValueError:
+                return False
+        if not isinstance(value, datetime.datetime):
+            return False
+        value = (
+            value.replace(tzinfo=datetime.timezone.utc)
+            if value.tzinfo is None
+            else value.astimezone(datetime.timezone.utc)
+        )
+        return value == cutoff
+
+    assert any(
+        is_cutoff(value)
+        for parameters in matching
+        for value in (parameters.values() if isinstance(parameters, dict) else parameters)
+    )
 
 
 def test_delete_all_preserves_invites_until_signup_has_created_the_membership(admin_client):
