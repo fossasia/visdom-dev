@@ -36,6 +36,7 @@ class UserResponse(UserBase):
     username: str
     tier: str
     is_active: bool
+    email_verified: bool
     created_at: datetime.datetime
     last_login_at: Optional[datetime.datetime] = None
 
@@ -65,6 +66,16 @@ class PasswordResetRequest(BaseModel):
 
 class PasswordResetRequested(BaseModel):
     email_enabled: bool
+    support_contact: str
+
+
+class EmailVerificationRequest(BaseModel):
+    token: str = Field(..., min_length=20, max_length=200)
+
+
+class EmailVerificationResponse(BaseModel):
+    email_enabled: bool
+    verified: bool
     support_contact: str
 
 

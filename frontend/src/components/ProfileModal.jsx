@@ -23,6 +23,7 @@ const ProfileModal = ({ onClose }) => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [changing, setChanging] = useState(false);
+  const [resending, setResending] = useState(false);
   const toast = useToast();
 
   const isUnchanged = username === user?.username;
@@ -106,6 +107,19 @@ const ProfileModal = ({ onClose }) => {
     }
   };
 
+  const handleResendVerification = async () => {
+    setResending(true);
+    try {
+      const response = await api.post('/auth/verify-email/resend');
+      if (response.data.email_enabled) toast.success('A new verification email is on its way.');
+      else toast.error('Email delivery is not configured on this server.');
+    } catch (err) {
+      toast.error(parseApiError(err, 'Could not send a verification email.'));
+    } finally {
+      setResending(false);
+    }
+  };
+
   return (
     <ModalPortal onClose={onClose}>
       <div className="gc-modal-header">
@@ -120,6 +134,14 @@ const ProfileModal = ({ onClose }) => {
       <div className="gc-field">
         <div className="gc-label gc-mb-1">Email Address</div>
         <div className="gc-settings-value">{user?.email}</div>
+        {!user?.email_verified && (
+          <div style={{ marginTop: 8 }}>
+            <div style={{ color: 'var(--danger-bg)', fontSize: 12, marginBottom: 6 }}>Email not verified</div>
+            <button type="button" className="gc-btn gc-btn-secondary" onClick={handleResendVerification} disabled={resending}>
+              {resending ? 'Sending...' : 'Resend verification email'}
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="gc-field">

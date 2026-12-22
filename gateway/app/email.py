@@ -102,6 +102,18 @@ def send_password_reset_email(to_email: str, reset_url: str, minutes: int) -> No
     )
 
 
+def send_email_verification_email(to_email: str, verification_url: str, minutes: int) -> None:
+    send_later(
+        to_email,
+        "Verify your Visdom email address",
+        (
+            "Please verify the email address for your Visdom account.\n\n"
+            f"Use this link within the next {minutes} minutes:\n{verification_url}\n\n"
+            "The link works once. If you did not create this account, you can ignore this message."
+        ),
+    )
+
+
 def _one_line(value: str) -> str:
     """Header text, with line breaks flattened so a name cannot break the message."""
     return " ".join(str(value).split())
