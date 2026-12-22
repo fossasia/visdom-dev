@@ -23,6 +23,7 @@ const Register = () => {
   const [autoUsernameLoading, setAutoUsernameLoading] = useState(true);
   const [customUsername, setCustomUsername] = useState('');
   const [usernameAvailable, setUsernameAvailable] = useState(null); // null | true | false
+  const [checkedUsername, setCheckedUsername] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
 
   const { register, login } = useAuth();
@@ -48,14 +49,20 @@ fetchSuggestion();
   }, []);
 
   useEffect(() => {
+    let isCurrent = true;
+
     if (usernameMode !== 'custom' || !customUsername) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setUsernameAvailable(null);
+      setCheckedUsername('');
+      setCheckingUsername(false);
       return;
     }
 
     if (!USERNAME_PATTERN.test(customUsername)) {
       setUsernameAvailable(false);
+      setCheckedUsername('');
+      setCheckingUsername(false);
       return;
     }
 
@@ -63,15 +70,26 @@ fetchSuggestion();
     const timeout = setTimeout(async () => {
       try {
         const response = await api.get('/auth/username-availability', { params: { username: customUsername } });
-        setUsernameAvailable(response.data.available);
+        if (isCurrent) {
+          setUsernameAvailable(response.data.available);
+          setCheckedUsername(customUsername);
+        }
       } catch (err) { // eslint-disable-line no-unused-vars
-        setUsernameAvailable(null);
+        if (isCurrent) {
+          setUsernameAvailable(null);
+          setCheckedUsername('');
+        }
       } finally {
-        setCheckingUsername(false);
+        if (isCurrent) {
+          setCheckingUsername(false);
+        }
       }
     }, 400);
 
-    return () => clearTimeout(timeout);
+    return () => {
+      isCurrent = false;
+      clearTimeout(timeout);
+    };
   }, [customUsername, usernameMode]);
 
   const handleEmailBlur = () => {
@@ -80,7 +98,11 @@ fetchSuggestion();
     }
   };
 
-  const usernameIsValidCustom = usernameMode === 'custom' && USERNAME_PATTERN.test(customUsername) && usernameAvailable === true;
+  const usernameIsValidCustom = usernameMode === 'custom'
+    && USERNAME_PATTERN.test(customUsername)
+    && !checkingUsername
+    && checkedUsername === customUsername
+    && usernameAvailable === true;
   const usernameReady = usernameMode === 'auto' ? Boolean(autoUsername) && !autoUsernameLoading : usernameIsValidCustom;
 
   const handleSubmit = async (e) => {
@@ -190,7 +212,12 @@ fetchSuggestion();
             <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
               <button
                 type="button"
-                onClick={() => setUsernameMode('auto')}
+                onClick={() => {
+                  if (usernameMode === 'auto') return;
+                  setUsernameMode('auto');
+                  setUsernameAvailable(null);
+                  setCheckedUsername('');
+                }}
                 className="visdom-btn"
                 style={{
                   flex: 1,
@@ -203,7 +230,12 @@ fetchSuggestion();
               </button>
               <button
                 type="button"
-                onClick={() => setUsernameMode('custom')}
+                onClick={() => {
+                  if (usernameMode === 'custom') return;
+                  setUsernameMode('custom');
+                  setUsernameAvailable(null);
+                  setCheckedUsername('');
+                }}
                 className="visdom-btn"
                 style={{
                   flex: 1,
@@ -249,7 +281,12 @@ fetchSuggestion();
                   placeholder="your_username"
                   aria-label="Username"
                   value={customUsername}
-                  onChange={(e) => setCustomUsername(e.target.value.trimStart())}
+                  onChange={(e) => {
+                    setCustomUsername(e.target.value.trimStart());
+                    setUsernameAvailable(null);
+                    setCheckedUsername('');
+                    setCheckingUsername(true);
+                  }}
                   autoComplete="off"
                   spellCheck={false}
                 />
