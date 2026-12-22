@@ -158,11 +158,46 @@ def test_refresh_rotates_both_tokens_and_new_access_token_is_usable(client, make
     assert client.get(f"{AUTH}/me", headers={"Authorization": f"Bearer {new_access}"}).status_code == 200
     assert "refresh_token=" in "\n".join(response.headers.get_list("set-cookie"))
 
-    # The old refresh token has the same generation and is intentionally still
-    # valid until logout/password change; rotation must at least issue a new
-    # browser cookie and access token on every successful refresh.
+    # Rotation consumes the old refresh credential.
     _refresh_cookie(client, original_refresh)
-    assert client.post(f"{AUTH}/refresh").status_code == 200
+    assert client.post(f"{AUTH}/refresh").status_code == 401
+
+
+def test_refresh_rotation_is_isolated_per_login(client, make_user):
+    user = make_user(email="refresh-session-isolation@example.com")
+    first_refresh = client.cookies.get("refresh_token")
+    client.post(
+        f"{AUTH}/login",
+        data={"username": user["email"], "password": user["password"]},
+    )
+    second_refresh = client.cookies.get("refresh_token")
+
+    client.cookies.clear()
+    _refresh_cookie(client, first_refresh)
+    assert client.post(
+        f"{AUTH}/refresh",
+        headers={"X-Refresh-Request-ID": "11111111-1111-1111-1111-111111111111"},
+    ).status_code == 200
+
+    _refresh_cookie(client, second_refresh)
+    assert client.post(
+        f"{AUTH}/refresh",
+        headers={"X-Refresh-Request-ID": "22222222-2222-2222-2222-222222222222"},
+    ).status_code == 200
+
+
+def test_refresh_retries_the_same_operation_after_a_lost_response(client, make_user):
+    make_user(email="refresh-retry@example.com")
+    original_refresh = client.cookies.get("refresh_token")
+    request_id = "33333333-3333-3333-3333-333333333333"
+
+    first = client.post(f"{AUTH}/refresh", headers={"X-Refresh-Request-ID": request_id})
+    assert client.cookies.get("refresh_token")
+    assert first.status_code == 200
+
+    _refresh_cookie(client, original_refresh)
+    retry = client.post(f"{AUTH}/refresh", headers={"X-Refresh-Request-ID": request_id})
+    assert retry.status_code == 200
 
 
 def test_login_normalizes_email_and_returns_no_session_on_bad_password(client):

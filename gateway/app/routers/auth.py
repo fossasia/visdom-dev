@@ -33,7 +33,7 @@ from app.dependencies import (
     resolve_active_api_key,
     user_for_access_token,
 )
-from app.models import APIKey, Membership, Plan, User, WorkspaceInvite, utcnow
+from app.models import APIKey, AuthSession, Membership, Plan, User, WorkspaceInvite, utcnow
 from app.schemas import (
     MIN_PASSWORD_LENGTH,
     AccountDeletionRequest,
@@ -230,7 +230,10 @@ def login(
     user.last_login_at = utcnow()
     if settings.ADMIN_ENABLED:
         record_sign_in(db, user)
-    claims = session_claims(user)
+    auth_session = AuthSession(user_id=user.id)
+    db.add(auth_session)
+    db.flush()
+    claims = session_claims(user, auth_session)
     db.commit()
 
     access_token = create_access_token(data=claims)
@@ -275,7 +278,13 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
             detail="Invalid refresh token."
         ) from None
 
-    user = db.query(User).filter(User.id == user_id).first()
+    user = (
+        db.query(User)
+        .filter(User.id == user_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
     if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -288,8 +297,45 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
             detail="This session has been logged out.",
         )
 
-    # Rotate both access and refresh tokens
-    claims = session_claims(user)
+    try:
+        session_id = uuid.UUID(payload.get("sid"))
+        token_generation = int(payload.get("sg"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.") from None
+
+    auth_session = (
+        db.query(AuthSession)
+        .filter(AuthSession.id == session_id, AuthSession.user_id == user.id)
+        .with_for_update()
+        .first()
+    )
+    if auth_session is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+
+    request_id = request.headers.get("X-Refresh-Request-ID")
+    try:
+        uuid.UUID(request_id or "")
+    except ValueError:
+        request_id = str(uuid.uuid4())
+
+    if token_generation == auth_session.generation:
+        auth_session.generation += 1
+        auth_session.last_rotation_id = request_id
+    elif not (
+        token_generation == auth_session.generation - 1
+        and auth_session.last_rotation_id == request_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This refresh token has already been used.",
+        )
+
+    # Take the replacement generation before commit. SQLAlchemy may expire the
+    # row at commit, and a later revocation must never change these claims.
+    claims = session_claims(user, auth_session)
+    db.commit()
+
+    # Rotate both access and refresh tokens only after the state transition is durable.
     new_access_token = create_access_token(data=claims)
     new_refresh_token = create_refresh_token(data=claims)
 
@@ -313,7 +359,13 @@ def _users_logging_out(db: Session, request: Request) -> list[User]:
         except (jwt.PyJWTError, TypeError, ValueError):
             user_id = None
         if user_id is not None:
-            user = db.query(User).filter(User.id == user_id).first()
+            user = (
+                db.query(User)
+                .filter(User.id == user_id)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
             if user is not None:
                 found[user.id] = user
 
@@ -439,7 +491,10 @@ def change_password(
     current_user.password_hash = get_password_hash(body.new_password)
     current_user.token_version = (current_user.token_version or 0) + 1
     password_reset.spend_all(db, current_user)
-    claims = session_claims(current_user)
+    auth_session = AuthSession(user_id=current_user.id)
+    db.add(auth_session)
+    db.flush()
+    claims = session_claims(current_user, auth_session)
     db.commit()
 
     access_token = create_access_token(data=claims)
