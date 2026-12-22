@@ -1,7 +1,7 @@
 """Index workspace member listing cursors.
 
 Revision ID: a4ce2d17b860
-Revises: df83b9c12a06
+Revises: c8d4a9e2f671
 Create Date: 2026-10-10
 
 """
