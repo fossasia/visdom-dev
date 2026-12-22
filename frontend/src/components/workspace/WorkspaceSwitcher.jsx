@@ -35,7 +35,13 @@ const WorkspaceSwitcher = ({ workspaces, activeWorkspace, onSwitch, onCreated, o
 
   return (
     <div className="gc-ws-switcher">
-      <button className="gc-ws-trigger" onClick={() => setShowSelect(true)} type="button">
+      <button
+        className="gc-ws-trigger"
+        onClick={() => setShowSelect(true)}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={showSelect}
+      >
         <Building2 size={14} />
         <span className="gc-ws-trigger-label">
           {activeWorkspace ? activeWorkspace.name : 'Select workspace'}
