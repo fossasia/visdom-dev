@@ -33,6 +33,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from app.database import Base
+from app.security import unusable_password_hash
 
 
 class Plan(Base):
@@ -204,6 +205,22 @@ class WorkspaceInvite(Base):
     workspace = relationship("Workspace")
 
 
+class WorkspaceInviteSend(Base):
+    """A durable record of an invite email sent to a workspace."""
+
+    __tablename__ = "workspace_invite_sends"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id = Column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    sent_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
+
+    __table_args__ = (
+        Index("ix_workspace_invite_sends_workspace_id_sent_at", "workspace_id", "sent_at"),
+    )
+
+
 class SharedLink(Base):
     __tablename__ = "shared_links"
 
@@ -238,17 +255,12 @@ class AdminAction(Base):
 
 
 class AdminUser(Base):
-    """A FOSSASIA staff account for the admin panel.
-
-    Deliberately separate from User: admin access never rides on a normal user
-    session, so a compromised user account cannot reach it.
-    """
-
     __tablename__ = "admin_users"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     email = Column(String, unique=True, index=True, nullable=False)
-    password_hash = Column(String, nullable=False)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), unique=True)
+    password_hash = Column(String, nullable=True, default=unusable_password_hash)
     role = Column(String, nullable=False, default="support", server_default="support")
     is_active = Column(Boolean, default=True, nullable=False, server_default="true")
     created_at = Column(DateTime(timezone=True), default=utcnow)
