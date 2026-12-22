@@ -9,7 +9,8 @@ pyjwt>=2.8.0
 bcrypt>=4.1.0
 python-multipart>=0.0.9
 pytest>=8.0.0
-httpx>=0.27.0
+httpx==0.28.1
+httpcore==1.0.9
 alembic>=1.13.0
 ruff>=0.15.0
 sqladmin>=0.31.0,<0.32.0
@@ -18,3 +19,4 @@ sqladmin>=0.31.0,<0.32.0
 anyio>=4.0.0,<4.15.0
 itsdangerous>=2.1.0
 stripe>=15.6.0,<16
+cryptography>=44.0.0

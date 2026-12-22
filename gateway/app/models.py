@@ -26,6 +26,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     func,
 )
@@ -153,6 +154,11 @@ class Workspace(Base):
     creator = relationship("User", foreign_keys=[created_by])
     memberships = relationship("Membership", back_populates="workspace", cascade="all, delete-orphan")
     shared_links = relationship("SharedLink", back_populates="workspace", cascade="all, delete-orphan")
+    webhook_endpoints = relationship(
+        "WebhookEndpoint",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
 
 
 class Membership(Base):
@@ -372,6 +378,108 @@ class PlatformSwitch(Base):
     changed_at = Column(DateTime(timezone=True), nullable=True)
     changed_by = Column(String, nullable=True)
 
+
+class WebhookEndpoint(Base):
+    """An HTTP endpoint subscribed to workspace events."""
+
+    __tablename__ = "webhook_endpoints"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    url = Column(String(2048), nullable=False)
+    description = Column(String(255), nullable=True)
+    secret_ciphertext = Column(Text, nullable=False)
+    events = Column(JSON, nullable=False, default=list)
+    is_active = Column(Boolean, nullable=False, default=True, server_default="true")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+    )
+
+    workspace = relationship("Workspace", back_populates="webhook_endpoints")
+    deliveries = relationship(
+        "WebhookDelivery",
+        back_populates="endpoint",
+        cascade="all, delete-orphan",
+    )
+
+
+class WebhookDelivery(Base):
+    """A durable event delivery job for one webhook endpoint."""
+
+    __tablename__ = "webhook_deliveries"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    endpoint_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("webhook_endpoints.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    event_id = Column(String(64), nullable=False)
+    event_type = Column(String(100), nullable=False)
+    payload = Column(JSON, nullable=False)
+    status = Column(String(20), nullable=False, default="pending", server_default="pending")
+    attempt_count = Column(Integer, nullable=False, default=0, server_default="0")
+    next_retry_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    delivered_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "endpoint_id",
+            "event_id",
+            name="uq_webhook_delivery_endpoint_event",
+        ),
+        Index("ix_webhook_deliveries_status_retry", "status", "next_retry_at"),
+    )
+
+    endpoint = relationship("WebhookEndpoint", back_populates="deliveries")
+    attempts = relationship(
+        "WebhookDeliveryAttempt",
+        back_populates="delivery",
+        cascade="all, delete-orphan",
+        order_by="WebhookDeliveryAttempt.attempt_number",
+    )
+
+
+class WebhookDeliveryAttempt(Base):
+    """The recorded result of one HTTP delivery attempt."""
+
+    __tablename__ = "webhook_delivery_attempts"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    delivery_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("webhook_deliveries.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    attempt_number = Column(Integer, nullable=False)
+    attempted_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    http_status = Column(Integer, nullable=True)
+    response_body = Column(Text, nullable=True)
+    latency_ms = Column(Integer, nullable=True)
+    error = Column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "delivery_id",
+            "attempt_number",
+            name="uq_webhook_attempt_delivery_number",
+        ),
+    )
+
+    delivery = relationship("WebhookDelivery", back_populates="attempts")
 
 # Registers the flush hook that clears retention notice on a plan, bypass or
 # owner change. Imported last because it needs the classes above.

@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     DB_MAX_OVERFLOW: int = 5
     COOKIE_SECURE: bool = False
     JWT_SECRET: str
+    WEBHOOK_ENCRYPTION_KEY: str = ""
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
