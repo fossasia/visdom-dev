@@ -450,6 +450,50 @@ def test_a_link_still_in_date_cannot_be_deleted_from_the_cleanup_page(admin_clie
     assert db.get(SharedLink, live.id) is not None
 
 
+def test_expired_links_filter_by_strict_cutoff_in_sql(admin_client, monkeypatch):
+    import datetime
+
+    from sqlalchemy import event
+
+    from app.admin import janitor
+    from app.models import SharedLink
+
+    db = admin_client.staff_db
+    cutoff = datetime.datetime(2025, 1, 15, 12, 0, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr(janitor, "utcnow", lambda: cutoff)
+    workspace = _workspace(db, "expiry-cutoff")
+    expired = SharedLink(
+        workspace_id=workspace.id,
+        role="member",
+        expires_at=cutoff - datetime.timedelta(seconds=1),
+    )
+    at_cutoff = SharedLink(workspace_id=workspace.id, role="member", expires_at=cutoff)
+    future = SharedLink(
+        workspace_id=workspace.id,
+        role="member",
+        expires_at=cutoff + datetime.timedelta(seconds=1),
+    )
+    no_expiry = SharedLink(workspace_id=workspace.id, role="member", expires_at=None)
+    db.add_all([expired, at_cutoff, future, no_expiry])
+    db.commit()
+
+    statements = []
+    engine = db.get_bind()
+
+    def capture_select(_connection, _cursor, statement, _parameters, _context, _executemany):
+        if "shared_links" in statement.lower():
+            statements.append(statement.lower())
+
+    event.listen(engine, "before_cursor_execute", capture_select)
+    try:
+        found = janitor.expired_links(db)
+    finally:
+        event.remove(engine, "before_cursor_execute", capture_select)
+
+    assert [link.id for link in found] == [expired.id]
+    assert any("shared_links.expires_at <" in statement for statement in statements)
+
+
 def test_delete_all_preserves_invites_until_signup_has_created_the_membership(admin_client):
     db = admin_client.staff_db
     workspace = _workspace(db, "invites-here")

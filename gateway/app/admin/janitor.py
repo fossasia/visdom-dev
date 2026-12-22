@@ -265,10 +265,10 @@ def expired_links(db):
     rows = (
         db.query(SharedLink)
         .options(joinedload(SharedLink.workspace))
-        .filter(SharedLink.expires_at.isnot(None))
+        .filter(SharedLink.expires_at < now)
         .all()
     )
-    return [link for link in rows if _aware(link.expires_at) < now]
+    return rows
 
 
 def answered_invites(db):
