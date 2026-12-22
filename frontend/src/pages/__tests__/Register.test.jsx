@@ -100,6 +100,9 @@ describe('Register', () => {
     });
     expect(screen.getByText('Available')).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Choose my own' }));
+    expect(screen.getByText('Available')).toBeInTheDocument();
+
     fireEvent.change(usernameInput, { target: { value: 'second_name' } });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(400);

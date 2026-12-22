@@ -212,6 +212,7 @@ fetchSuggestion();
               <button
                 type="button"
                 onClick={() => {
+                  if (usernameMode === 'auto') return;
                   setUsernameMode('auto');
                   setUsernameAvailable(null);
                   setCheckedUsername('');
@@ -229,6 +230,7 @@ fetchSuggestion();
               <button
                 type="button"
                 onClick={() => {
+                  if (usernameMode === 'custom') return;
                   setUsernameMode('custom');
                   setUsernameAvailable(null);
                   setCheckedUsername('');
