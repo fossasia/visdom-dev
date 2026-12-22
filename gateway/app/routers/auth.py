@@ -74,8 +74,10 @@ _STAFF_PASSWORD_DETAIL = f"Staff accounts need a password of at least {STAFF_MIN
 
 
 def _cleanup_auth_sessions(db: Session, user_id=None) -> None:
-    cutoff = utcnow() - datetime.timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-    query = db.query(AuthSession).filter(AuthSession.created_at < cutoff)
+    query = db.query(AuthSession).filter(
+        AuthSession.refresh_expires_at.is_not(None),
+        AuthSession.refresh_expires_at < utcnow(),
+    )
     if user_id is not None:
         query = query.filter(AuthSession.user_id == user_id)
     query.delete(synchronize_session=False)
@@ -241,6 +243,7 @@ def login(
     if settings.ADMIN_ENABLED:
         record_sign_in(db, user)
     auth_session = AuthSession(user_id=user.id)
+    auth_session.refresh_expires_at = utcnow() + datetime.timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
     db.add(auth_session)
     db.flush()
     claims = session_claims(user, auth_session)
@@ -315,6 +318,7 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
         # Refresh tokens issued before per-login rotation state existed remain
         # valid for their normal lifetime and are upgraded on first use.
         auth_session = AuthSession(user_id=user.id)
+        auth_session.refresh_expires_at = utcnow() + datetime.timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
         db.add(auth_session)
         db.flush()
         token_generation = auth_session.generation
@@ -350,6 +354,8 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="This refresh token has already been used.",
         )
+
+    auth_session.refresh_expires_at = utcnow() + datetime.timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
 
     # Take the replacement generation before commit. SQLAlchemy may expire the
     # row at commit, and a later revocation must never change these claims.
@@ -405,7 +411,7 @@ def _users_logging_out(db: Session, request: Request) -> list[User]:
                 .populate_existing()
                 .first()
             )
-            if user is not None:
+            if user is not None and access_payload.get("type") == "access" and claims_match_user(access_payload, user):
                 found[user.id] = user
     return list(found.values())
 

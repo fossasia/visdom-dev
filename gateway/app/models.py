@@ -103,6 +103,7 @@ class AuthSession(Base):
     generation = Column(Integer, nullable=False, default=0, server_default="0")
     last_rotation_id = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    refresh_expires_at = Column(DateTime(timezone=True), nullable=True)
 
     user = relationship("User", back_populates="auth_sessions")
 

@@ -12,7 +12,8 @@ const resetClientState = () => {
 };
 
 const AUTH_CHECK_TIMEOUT_MS = 10000;
-const PEER_REFRESH_TIMEOUT_MS = 1000;
+const PEER_REFRESH_RECOVERY_TIMEOUT_MS = 1000;
+const PEER_REFRESH_RESULT_MAX_AGE_MS = AUTH_CHECK_TIMEOUT_MS;
 const PEER_REFRESH_STORAGE_KEY = 'visdom-auth-refresh-result';
 
 let refreshPromise = null;
@@ -51,7 +52,7 @@ const matchesRefreshIdentity = (event, expectedIdentity) => {
 const readStoredPeerRefresh = (expectedIdentity) => {
   try {
     const result = JSON.parse(localStorage.getItem(PEER_REFRESH_STORAGE_KEY));
-    if (result && Date.now() - result.createdAt < PEER_REFRESH_TIMEOUT_MS
+    if (result && Date.now() - result.createdAt < PEER_REFRESH_RESULT_MAX_AGE_MS
       && matchesRefreshIdentity(result, expectedIdentity)) return result;
   } catch {
     // Storage may be unavailable or contain malformed data.
@@ -69,30 +70,40 @@ const publishPeerRefresh = (accessToken) => {
 
 const waitForPeerRefresh = (expectedIdentity) => {
   const stored = readStoredPeerRefresh(expectedIdentity);
-  if (stored) return Promise.resolve(stored);
-  if (!refreshChannel && typeof window === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      refreshChannel?.removeEventListener('message', onMessage);
-      if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
-      resolve(result);
-    };
-    const timer = setTimeout(() => {
-      finish(readStoredPeerRefresh(expectedIdentity));
-    }, PEER_REFRESH_TIMEOUT_MS);
-    const onMessage = (event) => {
-      if (event.data?.type === 'refresh-succeeded' && matchesRefreshIdentity(event.data, expectedIdentity)) {
-        finish(event.data);
-      }
-    };
-    const onStorage = () => finish(readStoredPeerRefresh(expectedIdentity));
-    refreshChannel?.addEventListener('message', onMessage);
-    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+  let resolvePeer;
+  let timer;
+  let settled = false;
+  const promise = new Promise((resolve) => {
+    resolvePeer = resolve;
   });
+  const onMessage = (event) => {
+    if (event.data?.type === 'refresh-succeeded' && matchesRefreshIdentity(event.data, expectedIdentity)) {
+      finish(event.data);
+    }
+  };
+  const onStorage = () => finish(readStoredPeerRefresh(expectedIdentity));
+  const finish = (result) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    refreshChannel?.removeEventListener('message', onMessage);
+    if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
+    resolvePeer(result);
+  };
+  refreshChannel?.addEventListener('message', onMessage);
+  if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+  if (stored) finish(stored);
+  return {
+    promise,
+    recover: () => {
+      if (settled) return promise;
+      const current = readStoredPeerRefresh(expectedIdentity);
+      if (current) finish(current);
+      else timer = setTimeout(() => finish(readStoredPeerRefresh(expectedIdentity)), PEER_REFRESH_RECOVERY_TIMEOUT_MS);
+      return promise;
+    },
+    cleanup: () => finish(null),
+  };
 };
 
 const refreshSession = (expectedIdentity = null) => {
@@ -111,9 +122,13 @@ const refreshSession = (expectedIdentity = null) => {
       return response;
     } catch (error) {
       if (error.response?.status === 401) {
-        const peer = await peerRefresh;
+        const peer = await peerRefresh.recover();
         if (peer?.accessToken) return { data: { access_token: peer.accessToken } };
-        throw error;
+        // Another tab may have replaced the shared cookie without a channel
+        // event. Retry against that cookie before declaring the session dead.
+        const retry = await axios.post('/api/v1/auth/refresh', {}, config);
+        publishPeerRefresh(retry.data.access_token);
+        return retry;
       }
       if (error.response || !['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(error.code)) {
         throw error;
@@ -126,12 +141,13 @@ const refreshSession = (expectedIdentity = null) => {
         return retry;
       } catch (retryError) {
         if (retryError.response?.status === 401) {
-          const peer = await peerRefresh;
+          const peer = await peerRefresh.recover();
           if (peer?.accessToken) return { data: { access_token: peer.accessToken } };
         }
         throw retryError;
       }
     } finally {
+      peerRefresh.cleanup();
       refreshPromise = null;
     }
   })();
@@ -140,8 +156,11 @@ const refreshSession = (expectedIdentity = null) => {
 
 async function restoreSession() {
   try {
-    const refreshed = await refreshSession();
+    let expectedIdentity = null;
+    try { expectedIdentity = JSON.parse(sessionStorage.getItem('visdom-auth-refresh-identity')); } catch { /* unavailable */ }
+    const refreshed = await refreshSession(expectedIdentity);
     const token = refreshed.data.access_token;
+    try { sessionStorage.setItem('visdom-auth-refresh-identity', JSON.stringify(decodeTokenClaims(token))); } catch { /* unavailable */ }
     const profile = await axios.get('/api/v1/auth/me', {
       headers: { Authorization: `Bearer ${token}` },
       timeout: AUTH_CHECK_TIMEOUT_MS,
@@ -245,6 +264,7 @@ export const AuthProvider = ({ children }) => {
 
     const token = loginResponse.data.access_token;
     setAccessToken(token);
+    try { sessionStorage.setItem('visdom-auth-refresh-identity', JSON.stringify(decodeTokenClaims(token))); } catch { /* unavailable */ }
 
     const userResponse = await axios.get('/api/v1/auth/me', {
       headers: { Authorization: `Bearer ${token}` }
