@@ -1,3 +1,5 @@
+# Copyright 2017-present, The Visdom Authors
+
 import uuid
 
 from app.models import Membership, Workspace
