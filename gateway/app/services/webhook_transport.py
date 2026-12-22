@@ -1,4 +1,3 @@
-
 import ipaddress
 from collections.abc import Iterable
 
@@ -7,11 +6,15 @@ import httpx
 from httpcore._backends.auto import AutoBackend
 
 
+def _normalize_hostname(hostname: str) -> str:
+    """Normalize hostnames to lowercase ASCII IDNA form."""
+    return hostname.rstrip(".").encode("idna").decode("ascii").lower()
+
 class PinnedIPBackend(httpcore.AsyncNetworkBackend):
     """Connect to a validated IP while preserving the original TLS hostname."""
 
     def __init__(self, hostname: str, pinned_ips: Iterable[str]):
-        self.hostname = hostname.lower().rstrip(".")
+        self.hostname = _normalize_hostname(hostname)
         self.pinned_ips = tuple(
             str(ipaddress.ip_address(ip)) for ip in pinned_ips
         )
@@ -35,7 +38,7 @@ class PinnedIPBackend(httpcore.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options=None,
     ):
-        requested_host = host.lower().rstrip(".")
+        requested_host = _normalize_hostname(host)
 
         if requested_host != self.hostname:
             raise OSError("Connection hostname does not match pinned host")
@@ -99,7 +102,10 @@ class PinnedIPTransport(httpx.AsyncHTTPTransport):
         )
 
     async def handle_async_request(self, request: httpx.Request):
-        if request.url.host.lower().rstrip(".") != self._pool._network_backend.hostname:
+        if (
+            _normalize_hostname(request.url.host)
+            != self._pool._network_backend.hostname
+        ):
             raise httpx.ConnectError("Request hostname does not match pinned host")
 
         return await super().handle_async_request(request)

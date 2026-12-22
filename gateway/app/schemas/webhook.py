@@ -3,7 +3,7 @@ import datetime
 import uuid
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 WebhookEvent = Literal[
     "workspace.member_joined",
@@ -24,6 +24,13 @@ class WebhookUpdate(BaseModel):
     description: Optional[str] = Field(default=None, max_length=255)
     events: Optional[list[WebhookEvent]] = Field(default=None, min_length=1)
     is_active: Optional[bool] = None
+
+    @field_validator("events", mode="before")
+    @classmethod
+    def reject_null_events(cls, value):
+        if value is None:
+            raise ValueError("events cannot be null")
+        return value
 
 
 class WebhookEndpointResponse(BaseModel):

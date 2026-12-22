@@ -111,7 +111,18 @@ def revoke_api_key(
             detail="API Key not found or does not belong to you."
         )
 
-    workspace_ids = [workspace.id for workspace in key.workspaces]
+    if key.scope == "workspace":
+        workspace_ids = [workspace.id for workspace in key.workspaces]
+    else:
+        workspace_ids = [
+            membership.workspace_id
+            for membership in db.query(Membership)
+            .filter(
+                Membership.user_id == key.user_id,
+                Membership.status == "active",
+            )
+            .all()
+        ]
 
     for workspace_id in workspace_ids:
         enqueue_event(

@@ -226,32 +226,39 @@ async def _deliver_one(
             follow_redirects=False,
             trust_env=False,
         ) as client:
-            async with client.stream(
-                "POST",
-                endpoint.url,
-                content=body,
-                headers=headers,
-            ) as response:
-                attempt.http_status = response.status_code
-                attempt.response_body = await _read_response_body(response)
+                    async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
+                        async with httpx.AsyncClient(
+                            transport=transport,
+                            timeout=timeout,
+                            follow_redirects=False,
+                            trust_env=False,
+                        ) as client:
+                            async with client.stream(
+                                "POST",
+                                endpoint.url,
+                                content=body,
+                                headers=headers,
+                            ) as response:
+                                attempt.http_status = response.status_code
+                                attempt.response_body = await _read_response_body(response)
 
-                if 200 <= response.status_code < 300:
-                    delivery.status = "delivered"
-                    delivery.delivered_at = utcnow()
-                    delivery.next_retry_at = None
+                                if 200 <= response.status_code < 300:
+                                    delivery.status = "delivered"
+                                    delivery.delivered_at = utcnow()
+                                    delivery.next_retry_at = None
 
-                elif attempt_number >= MAX_ATTEMPTS:
-                    delivery.status = "failed"
-                    delivery.next_retry_at = None
+                                elif attempt_number >= MAX_ATTEMPTS:
+                                    delivery.status = "failed"
+                                    delivery.next_retry_at = None
 
-                else:
-                    delivery.status = "retry"
-                    delivery.next_retry_at = (
-                        utcnow()
-                        + timedelta(
-                            seconds=_retry_delay(attempt_number)
-                        )
-                    )
+                                else:
+                                    delivery.status = "retry"
+                                    delivery.next_retry_at = (
+                                        utcnow()
+                                        + timedelta(
+                                            seconds=_retry_delay(attempt_number)
+                                        )
+                                    )
 
     except Exception as exc:
         attempt.error = str(exc)[:2000]

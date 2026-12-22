@@ -144,10 +144,12 @@ async def _deliver_webhooks_forever(seconds: int) -> None:
     while True:
         await asyncio.sleep(seconds)
 
+        worker = asyncio.create_task(
+            asyncio.to_thread(_deliver_due_webhooks_once)
+        )
+
         try:
-            processed = await asyncio.to_thread(
-                _deliver_due_webhooks_once
-            )
+            processed = await asyncio.shield(worker)
 
             if processed:
                 logging.info(
@@ -155,9 +157,15 @@ async def _deliver_webhooks_forever(seconds: int) -> None:
                     processed,
                 )
 
+        except asyncio.CancelledError:
+            # Wait for the active thread to finish before shutting down.
+            await asyncio.gather(worker, return_exceptions=True)
+            raise
+
         except Exception:
             logging.exception("webhook delivery worker failed")
 
+@contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Start the background ticks that are switched on, and cancel them on shutdown."""
     seconds = settings.USAGE_SAMPLE_SECONDS

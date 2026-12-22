@@ -602,24 +602,27 @@ def approve_member(
     return _to_member_response(membership)
 
 
-def _commit_or_expired(db: Session, membership: Membership) -> None:
-    """Commit this invite write, or 410 if the expiry sweep removed the row.
-
-    The pending membership is loaded and then written later. The sweep can
-    delete that row in between, on its own transaction. The UPDATE or DELETE
-    then matches nothing and SQLAlchemy raises ``StaleDataError``. A missing
-    row is the expired-invite outcome. A stale write that leaves the row in
-    place is not, and every other database error propagates unchanged.
-    """
+def _commit_or_expired(
+    db: Session,
+    membership: Membership,
+    before_commit=None,
+) -> None:
+    """Commit this invite write, or 410 if the expiry sweep removed the row."""
     user_id = membership.user_id
     workspace_id = membership.workspace_id
+
     try:
+        if before_commit is not None:
+            before_commit()
         db.commit()
     except StaleDataError:
         db.rollback()
         still_there = (
             db.query(Membership.user_id)
-            .filter(Membership.user_id == user_id, Membership.workspace_id == workspace_id)
+            .filter(
+                Membership.user_id == user_id,
+                Membership.workspace_id == workspace_id,
+            )
             .first()
         )
         if still_there is None:
@@ -669,18 +672,20 @@ def accept_invite(
 
     membership.status = "active"
 
-    enqueue_event(
+    _commit_or_expired(
         db,
-        workspace_id,
-        "workspace.member_joined",
-        {
-            "workspace_id": str(workspace_id),
-            "user_id": str(current_user.id),
-            "role": membership.role,
-        },
+        membership,
+        before_commit=lambda: enqueue_event(
+            db,
+            workspace_id,
+            "workspace.member_joined",
+            {
+                "workspace_id": str(workspace_id),
+                "user_id": str(current_user.id),
+                "role": membership.role,
+            },
+        ),
     )
-
-    _commit_or_expired(db, membership)
     db.refresh(membership)
     return _to_member_response(membership)
 

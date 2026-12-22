@@ -1,5 +1,8 @@
+import pytest
+from cryptography.fernet import Fernet
 
 import app.routers.webhooks as webhook_router
+import app.services.webhook_security as webhook_security
 
 WEBHOOK_URL = "https://example.com/webhook"
 WEBHOOK_PAYLOAD = {
@@ -8,6 +11,14 @@ WEBHOOK_PAYLOAD = {
     "events": ["workspace.member_joined"],
 }
 
+@pytest.fixture(autouse=True)
+def webhook_encryption_key(monkeypatch):
+    key = Fernet.generate_key().decode()
+    monkeypatch.setattr(
+        webhook_security,
+        "get_encryption_key",
+        lambda: key,
+    )
 
 def create_endpoint(client, admin, workspace, monkeypatch):
     monkeypatch.setattr(
