@@ -46,7 +46,7 @@ def canonical_username(raw: str) -> str:
 
 
 def is_valid_username_format(username: str) -> bool:
-    return bool(USERNAME_PATTERN.match(username))
+    return bool(USERNAME_PATTERN.fullmatch(username))
 
 
 def find_user_by_username(db: Session, username: str) -> Optional[User]:

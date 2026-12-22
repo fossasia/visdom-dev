@@ -169,6 +169,4 @@ def test_api_key_cannot_resolve_workspace_after_owner_is_removed(
         headers={"X-API-KEY": raw_key},
     )
     assert rejected.status_code == 403
-    assert rejected.json()["detail"] == (
-        "This API key's owner is not a member of this workspace."
-    )
+    assert rejected.json()["detail"] == "This API key's owner is not a member of this workspace."
