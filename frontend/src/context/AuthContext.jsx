@@ -18,44 +18,79 @@ const refreshChannel = typeof BroadcastChannel === 'undefined'
   ? null
   : new BroadcastChannel('visdom-auth-refresh');
 
-const refreshRequestId = () => (
-  globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
-);
+const peerRefreshState = {
+  active: false,
+  succeededAt: 0,
+  result: null,
+};
+const peerRefreshWaiters = new Set();
 
-const waitForPeerRefresh = () => {
-  if (!refreshChannel) return Promise.resolve(null);
+refreshChannel?.addEventListener('message', (event) => {
+  if (event.data?.type === 'refresh-started') {
+    peerRefreshState.active = true;
+    peerRefreshState.succeededAt = 0;
+    peerRefreshState.result = null;
+  } else if (event.data?.type === 'refresh-succeeded') {
+    peerRefreshState.active = false;
+    peerRefreshState.succeededAt = Date.now();
+    peerRefreshState.result = event.data;
+    for (const waiter of peerRefreshWaiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(event.data);
+    }
+    peerRefreshWaiters.clear();
+  }
+});
+
+const refreshRequestId = () => {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi?.randomUUID) return cryptoApi.randomUUID();
+
+  const bytes = new Uint8Array(16);
+  if (cryptoApi?.getRandomValues) cryptoApi.getRandomValues(bytes);
+  else bytes.forEach((_, index) => { bytes[index] = Math.floor(Math.random() * 256); });
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
+
+const waitForPeerRefresh = (requestStartedAt) => {
+  if (!refreshChannel || !peerRefreshState.active) {
+    return peerRefreshState.succeededAt >= requestStartedAt
+      ? Promise.resolve(peerRefreshState.result)
+      : Promise.resolve(null);
+  }
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      refreshChannel.removeEventListener('message', onMessage);
-      resolve(null);
-    }, AUTH_CHECK_TIMEOUT_MS);
-    const onMessage = (event) => {
-      if (event.data?.type !== 'refresh-succeeded') return;
-      clearTimeout(timer);
-      refreshChannel.removeEventListener('message', onMessage);
-      resolve(event.data);
+    const waiter = {
+      resolve,
+      timer: setTimeout(() => {
+        peerRefreshWaiters.delete(waiter);
+        resolve(null);
+      }, AUTH_CHECK_TIMEOUT_MS),
     };
-    refreshChannel.addEventListener('message', onMessage);
+    peerRefreshWaiters.add(waiter);
   });
 };
 
 const refreshSession = () => {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
+    const requestStartedAt = Date.now();
     const requestId = refreshRequestId();
-    const peerRefresh = waitForPeerRefresh();
     const config = {
       withCredentials: true,
       timeout: AUTH_CHECK_TIMEOUT_MS,
       headers: { 'X-Refresh-Request-ID': requestId },
     };
     try {
+      refreshChannel?.postMessage({ type: 'refresh-started' });
       const response = await axios.post('/api/v1/auth/refresh', {}, config);
       refreshChannel?.postMessage({ type: 'refresh-succeeded', accessToken: response.data.access_token });
       return response;
     } catch (error) {
       if (error.response?.status === 401) {
-        const peer = await peerRefresh;
+        const peer = await waitForPeerRefresh(requestStartedAt);
         if (peer?.accessToken) return { data: { access_token: peer.accessToken } };
         throw error;
       }
@@ -70,7 +105,7 @@ const refreshSession = () => {
         return retry;
       } catch (retryError) {
         if (retryError.response?.status === 401) {
-          const peer = await peerRefresh;
+          const peer = await waitForPeerRefresh(requestStartedAt);
           if (peer?.accessToken) return { data: { access_token: peer.accessToken } };
         }
         throw retryError;
