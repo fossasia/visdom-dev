@@ -23,6 +23,7 @@ const Register = () => {
   const [autoUsernameLoading, setAutoUsernameLoading] = useState(true);
   const [customUsername, setCustomUsername] = useState('');
   const [usernameAvailable, setUsernameAvailable] = useState(null); // null | true | false
+  const [checkedUsername, setCheckedUsername] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
 
   const { register, login } = useAuth();
@@ -53,12 +54,14 @@ fetchSuggestion();
     if (usernameMode !== 'custom' || !customUsername) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setUsernameAvailable(null);
+      setCheckedUsername('');
       setCheckingUsername(false);
       return;
     }
 
     if (!USERNAME_PATTERN.test(customUsername)) {
       setUsernameAvailable(false);
+      setCheckedUsername('');
       setCheckingUsername(false);
       return;
     }
@@ -69,10 +72,12 @@ fetchSuggestion();
         const response = await api.get('/auth/username-availability', { params: { username: customUsername } });
         if (isCurrent) {
           setUsernameAvailable(response.data.available);
+          setCheckedUsername(customUsername);
         }
       } catch (err) { // eslint-disable-line no-unused-vars
         if (isCurrent) {
           setUsernameAvailable(null);
+          setCheckedUsername('');
         }
       } finally {
         if (isCurrent) {
@@ -93,7 +98,11 @@ fetchSuggestion();
     }
   };
 
-  const usernameIsValidCustom = usernameMode === 'custom' && USERNAME_PATTERN.test(customUsername) && usernameAvailable === true;
+  const usernameIsValidCustom = usernameMode === 'custom'
+    && USERNAME_PATTERN.test(customUsername)
+    && !checkingUsername
+    && checkedUsername === customUsername
+    && usernameAvailable === true;
   const usernameReady = usernameMode === 'auto' ? Boolean(autoUsername) && !autoUsernameLoading : usernameIsValidCustom;
 
   const handleSubmit = async (e) => {
@@ -202,7 +211,11 @@ fetchSuggestion();
             <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
               <button
                 type="button"
-                onClick={() => setUsernameMode('auto')}
+                onClick={() => {
+                  setUsernameMode('auto');
+                  setUsernameAvailable(null);
+                  setCheckedUsername('');
+                }}
                 className="visdom-btn"
                 style={{
                   flex: 1,
@@ -215,7 +228,11 @@ fetchSuggestion();
               </button>
               <button
                 type="button"
-                onClick={() => setUsernameMode('custom')}
+                onClick={() => {
+                  setUsernameMode('custom');
+                  setUsernameAvailable(null);
+                  setCheckedUsername('');
+                }}
                 className="visdom-btn"
                 style={{
                   flex: 1,
@@ -260,7 +277,12 @@ fetchSuggestion();
                   className="visdom-input"
                   placeholder="your_username"
                   value={customUsername}
-                  onChange={(e) => setCustomUsername(e.target.value.trimStart())}
+                  onChange={(e) => {
+                    setCustomUsername(e.target.value.trimStart());
+                    setUsernameAvailable(null);
+                    setCheckedUsername('');
+                    setCheckingUsername(true);
+                  }}
                   autoComplete="off"
                   spellCheck={false}
                 />
