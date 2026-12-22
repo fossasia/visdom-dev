@@ -59,7 +59,7 @@ def test_preview_lists_what_goes_with_the_account(client, make_user, make_worksp
     assert [ws["id"] for ws in preview["leaving_with"]] == [alone["id"]]
 
 
-def test_standing_batches_other_active_membership_queries(make_user, db_session):
+def test_standing_batches_other_active_membership_queries(make_user, db_session, monkeypatch):
     from sqlalchemy import event
 
     user = make_user()
@@ -123,6 +123,24 @@ def test_standing_batches_other_active_membership_queries(make_user, db_session)
     assert [workspace.id for workspace in result["leaving_with"]] == [alone.id]
     assert len(statements) == 1
     assert "memberships.workspace_id in" in statements[0]
+    assert "group by memberships.workspace_id" in statements[0]
+
+    monkeypatch.setattr(account_deletion, "_WORKSPACE_BATCH_SIZE", 2)
+    statements.clear()
+    event.listen(engine, "before_cursor_execute", capture_other_members)
+    try:
+        chunked_result = account_deletion.standing(db_session, account)
+    finally:
+        event.remove(engine, "before_cursor_execute", capture_other_members)
+
+    assert [(workspace.id, reason) for workspace, reason in chunked_result["blockers"]] == [
+        (owned_team.id, "you own it. Make another member the owner from the Members tab."),
+        (only_admin.id, "you are its only admin. Make another member an admin from the Members tab."),
+    ]
+    assert [workspace.id for workspace in chunked_result["leaving_with"]] == [alone.id]
+    assert len(statements) == 2
+    assert all("memberships.workspace_id in" in statement for statement in statements)
+    assert all("group by memberships.workspace_id" in statement for statement in statements)
 
     empty_user = make_user()
     assert account_deletion.standing(db_session, _record(db_session, empty_user)) == {

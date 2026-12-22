@@ -21,6 +21,7 @@ left holding a workspace nobody can run.
 import datetime
 import logging
 
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app import payments
@@ -32,6 +33,7 @@ from app.models import AdminAction, Membership, User, Workspace, WorkspaceInvite
 from app.retention import only_sweep
 
 GRACE_DAYS = 30
+_WORKSPACE_BATCH_SIZE = 500
 
 _DELETION_LOCK = 7234093
 
@@ -77,27 +79,34 @@ def standing(db: Session, user: User) -> dict:
     )
     blockers, leaving_with = [], []
     workspace_ids = [workspace.id for workspace, _mine in rows]
-    others_by_workspace = {workspace_id: [] for workspace_id in workspace_ids}
+    other_counts = {}
     if workspace_ids:
-        others = (
-            db.query(Membership)
-            .filter(
-                Membership.workspace_id.in_(workspace_ids),
-                Membership.user_id != user.id,
-                Membership.status == "active",
+        for offset in range(0, len(workspace_ids), _WORKSPACE_BATCH_SIZE):
+            chunk = workspace_ids[offset : offset + _WORKSPACE_BATCH_SIZE]
+            summaries = (
+                db.query(
+                    Membership.workspace_id,
+                    func.count(Membership.user_id),
+                    func.max(case((Membership.role == "admin", 1), else_=0)),
+                )
+                .filter(
+                    Membership.workspace_id.in_(chunk),
+                    Membership.user_id != user.id,
+                    Membership.status == "active",
+                )
+                .group_by(Membership.workspace_id)
+                .all()
             )
-            .all()
-        )
-        for membership in others:
-            others_by_workspace[membership.workspace_id].append(membership)
+            for workspace_id, count, has_admin in summaries:
+                other_counts[workspace_id] = (count, bool(has_admin))
 
     for workspace, mine in rows:
-        others = others_by_workspace[workspace.id]
-        if not others:
+        other_count, has_admin = other_counts.get(workspace.id, (0, False))
+        if not other_count:
             leaving_with.append(workspace)
         elif workspace.created_by == user.id:
             blockers.append((workspace, _OWNER))
-        elif mine.role == "admin" and not any(m.role == "admin" for m in others):
+        elif mine.role == "admin" and not has_admin:
             blockers.append((workspace, _LAST_ADMIN))
     return {"blockers": blockers, "leaving_with": leaving_with}
 
