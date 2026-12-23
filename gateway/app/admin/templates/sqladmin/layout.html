@@ -1037,11 +1037,28 @@
     const send = window.fetch.bind(window);
     let renewedAt = 0;
     let pending = null;
+    let renewalRequestId = null;
+
+    const requestId = () => {
+      if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+      const bytes = new Uint8Array(16);
+      window.crypto?.getRandomValues?.(bytes);
+      const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${(parseInt(hex.slice(16, 18), 16) & 0x3f | 0x80).toString(16).padStart(2, "0")}${hex.slice(18, 20)}-${hex.slice(20)}`;
+    };
 
     const renew = () => {
-      pending = pending || send("/api/v1/auth/refresh", { method: "POST", credentials: "same-origin" })
+      renewalRequestId = renewalRequestId || requestId();
+      pending = pending || send("/api/v1/auth/refresh", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-Refresh-Request-ID": renewalRequestId },
+      })
         .then((answer) => {
-          if (answer.ok) renewedAt = Date.now();
+          if (answer.ok) {
+            renewedAt = Date.now();
+            renewalRequestId = null;
+          }
           return answer.ok;
         })
         .catch(() => false)

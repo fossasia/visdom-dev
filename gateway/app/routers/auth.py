@@ -4,6 +4,7 @@ Authentication router handling user registration, logins, JWT refresh rotation, 
 """
 
 import contextlib
+import datetime
 import uuid
 
 import jwt
@@ -33,7 +34,7 @@ from app.dependencies import (
     resolve_active_api_key,
     user_for_access_token,
 )
-from app.models import APIKey, Membership, Plan, User, WorkspaceInvite, utcnow
+from app.models import APIKey, AuthSession, Membership, Plan, User, WorkspaceInvite, utcnow
 from app.schemas import (
     MIN_PASSWORD_LENGTH,
     AccountDeletionRequest,
@@ -70,6 +71,16 @@ from app.username import (
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 _STAFF_PASSWORD_DETAIL = f"Staff accounts need a password of at least {STAFF_MIN_PASSWORD} characters."
+
+
+def _cleanup_auth_sessions(db: Session, user_id=None) -> None:
+    query = db.query(AuthSession).filter(
+        AuthSession.refresh_expires_at.is_not(None),
+        AuthSession.refresh_expires_at < utcnow(),
+    )
+    if user_id is not None:
+        query = query.filter(AuthSession.user_id == user_id)
+    query.delete(synchronize_session=False)
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -227,10 +238,15 @@ def login(
         )
 
     cancelled = account_deletion.cancel(user)
+    _cleanup_auth_sessions(db)
     user.last_login_at = utcnow()
     if settings.ADMIN_ENABLED:
         record_sign_in(db, user)
-    claims = session_claims(user)
+    auth_session = AuthSession(user_id=user.id)
+    auth_session.refresh_expires_at = utcnow() + datetime.timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    db.add(auth_session)
+    db.flush()
+    claims = session_claims(user, auth_session)
     db.commit()
 
     access_token = create_access_token(data=claims)
@@ -275,7 +291,13 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
             detail="Invalid refresh token."
         ) from None
 
-    user = db.query(User).filter(User.id == user_id).first()
+    user = (
+        db.query(User)
+        .filter(User.id == user_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
     if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -288,8 +310,59 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
             detail="This session has been logged out.",
         )
 
-    # Rotate both access and refresh tokens
-    claims = session_claims(user)
+    _cleanup_auth_sessions(db)
+
+    session_id = payload.get("sid")
+    session_generation = payload.get("sg")
+    if session_id is None and session_generation is None:
+        # Refresh tokens issued before per-login rotation state existed remain
+        # valid for their normal lifetime and are upgraded on first use.
+        auth_session = AuthSession(user_id=user.id)
+        auth_session.refresh_expires_at = utcnow() + datetime.timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+        db.add(auth_session)
+        db.flush()
+        token_generation = auth_session.generation
+    else:
+        try:
+            session_id = uuid.UUID(session_id)
+            token_generation = int(session_generation)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.") from None
+        auth_session = (
+            db.query(AuthSession)
+            .filter(AuthSession.id == session_id, AuthSession.user_id == user.id)
+            .with_for_update()
+            .first()
+        )
+        if auth_session is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+
+    request_id = request.headers.get("X-Refresh-Request-ID")
+    try:
+        uuid.UUID(request_id or "")
+    except (AttributeError, ValueError):
+        request_id = str(uuid.uuid4())
+
+    if token_generation == auth_session.generation:
+        auth_session.generation += 1
+        auth_session.last_rotation_id = request_id
+    elif not (
+        token_generation == auth_session.generation - 1
+        and auth_session.last_rotation_id == request_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This refresh token has already been used.",
+        )
+
+    auth_session.refresh_expires_at = utcnow() + datetime.timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+
+    # Take the replacement generation before commit. SQLAlchemy may expire the
+    # row at commit, and a later revocation must never change these claims.
+    claims = session_claims(user, auth_session)
+    db.commit()
+
+    # Rotate both access and refresh tokens only after the state transition is durable.
     new_access_token = create_access_token(data=claims)
     new_refresh_token = create_refresh_token(data=claims)
 
@@ -313,13 +386,33 @@ def _users_logging_out(db: Session, request: Request) -> list[User]:
         except (jwt.PyJWTError, TypeError, ValueError):
             user_id = None
         if user_id is not None:
-            user = db.query(User).filter(User.id == user_id).first()
+            user = (
+                db.query(User)
+                .filter(User.id == user_id)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
             if user is not None:
                 found[user.id] = user
 
-    user = user_for_access_token(db, request.cookies.get("session_token"))
-    if user is not None:
-        found[user.id] = user
+    access_token = request.cookies.get("session_token")
+    if access_token:
+        try:
+            access_payload = decode_token(access_token)
+            access_user_id = uuid.UUID(access_payload.get("sub"))
+        except (jwt.PyJWTError, TypeError, ValueError):
+            access_user_id = None
+        if access_user_id is not None:
+            user = (
+                db.query(User)
+                .filter(User.id == access_user_id)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
+            if user is not None and access_payload.get("type") == "access" and claims_match_user(access_payload, user):
+                found[user.id] = user
     return list(found.values())
 
 
@@ -344,6 +437,9 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db), 
         users = _users_logging_out(db, request)
         for user in users:
             user.token_version = (user.token_version or 0) + 1
+            db.query(AuthSession).filter(AuthSession.user_id == user.id).delete(
+                synchronize_session=False
+            )
         if users:
             db.commit()
     except SQLAlchemyError:
@@ -439,7 +535,13 @@ def change_password(
     current_user.password_hash = get_password_hash(body.new_password)
     current_user.token_version = (current_user.token_version or 0) + 1
     password_reset.spend_all(db, current_user)
-    claims = session_claims(current_user)
+    db.query(AuthSession).filter(AuthSession.user_id == current_user.id).delete(
+        synchronize_session=False
+    )
+    auth_session = AuthSession(user_id=current_user.id)
+    db.add(auth_session)
+    db.flush()
+    claims = session_claims(current_user, auth_session)
     db.commit()
 
     access_token = create_access_token(data=claims)
