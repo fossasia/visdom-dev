@@ -443,6 +443,19 @@ def transfer_ownership(
 
     new_owner = target.user
     hold_account(db, new_owner)
+    if (
+        not new_owner.is_active
+        or new_owner.trashed_at is not None
+        or new_owner.deletion_requested_at is not None
+        or new_owner.plot_removal_started_at is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{new_owner.email} cannot take ownership because their account "
+                "is inactive or scheduled for deletion."
+            ),
+        )
     tier = new_owner.tier or "free"
     room = allowance(db, new_owner, "workspaces")
     if room is not None and workspaces_used(db, new_owner) >= room:

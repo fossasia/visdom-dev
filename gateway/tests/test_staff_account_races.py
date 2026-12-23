@@ -18,9 +18,11 @@ from starlette.responses import Response
 
 from app import account_deletion
 from app.admin import panel
-from app.models import AdminUser, User
+from app.models import AdminUser, Membership, User, Workspace
 from app.routers import auth
+from app.routers import workspaces as workspaces_router
 from app.schemas import AccountDeletionRequest, PasswordChange
+from app.schemas.workspace import OwnerTransfer
 from app.security import get_password_hash
 
 
@@ -168,3 +170,37 @@ def test_two_staff_edits_leave_a_superadmin_who_can_sign_in(postgres_sessions, m
         assert sorted(pool.map(stop, admins)) == [False, True]
     with postgres_sessions() as db:
         assert db.query(AdminUser).filter_by(role="superadmin", is_active=True).count() == 1
+
+
+@pytest.mark.parametrize("action", ["deletion", "trash", "suspend"])
+def test_ownership_transfer_waits_for_account_closure(postgres_sessions, action):
+    with postgres_sessions.begin() as db:
+        owner = User(email="owner@example.org", username="owner", password_hash="unused")
+        member = User(email="member@example.org", username="member", password_hash="unused", tier="pro")
+        db.add_all([owner, member])
+        db.flush()
+        workspace = Workspace(name="Shared", slug="shared-ws", created_by=owner.id)
+        db.add(workspace)
+        db.flush()
+        db.add_all(
+            [
+                Membership(user_id=owner.id, workspace_id=workspace.id, role="admin", status="active"),
+                Membership(user_id=member.id, workspace_id=workspace.id, role="member", status="active"),
+            ]
+        )
+        owner_id, member_id, workspace_id = owner.id, member.id, workspace.id
+
+    def transfer(sessions):
+        with sessions() as db:
+            return workspaces_router.transfer_ownership(
+                workspace_id,
+                OwnerTransfer(user_id=member_id),
+                db.get(User, owner_id),
+                db,
+            )
+
+    with pytest.raises(HTTPException) as refused:
+        _overlap(postgres_sessions, partial(_close, action, member_id), transfer)
+    assert refused.value.status_code == 409
+    with postgres_sessions() as db:
+        assert db.get(Workspace, workspace_id).created_by == owner_id
