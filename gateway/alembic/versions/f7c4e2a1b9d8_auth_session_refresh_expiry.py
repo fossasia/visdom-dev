@@ -8,7 +8,7 @@ from alembic import op
 
 
 revision: str = "f7c4e2a1b9d8"
-down_revision: Union[str, Sequence[str], None] = "f6b3d95e28a7"
+down_revision: Union[str, Sequence[str], None] = "9a7d2e1c4b6f"
 branch_labels = None
 depends_on = None
 
