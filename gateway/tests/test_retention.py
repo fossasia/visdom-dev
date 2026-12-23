@@ -11,9 +11,10 @@ import datetime
 import uuid
 
 import pytest
+from sqlalchemy import event
 
 from app import retention
-from app.models import Plan, User, Workspace, utcnow
+from app.models import Plan, PlatformSwitch, User, Workspace, utcnow
 
 
 @pytest.fixture
@@ -207,6 +208,37 @@ def test_an_ownership_transfer_during_the_sweep_stops_the_removal(db_session, in
     assert summary["with_expired"] == 1
     assert removals == []
     assert summary["removed"] == 0
+
+def test_the_locks_are_held_until_the_removal_returns(db_session, instances):
+    """SQLite ignores row locks, so this checks that the transaction holding
+    them is still open when the instance is told to remove, and that the
+    switch, owner and workspace rows were all locked before that."""
+    _workspace(db_session, _owner(db_session, "free"), slug="locked")
+    asked = Recorder(loaded_at="visdom-2:8097")
+    locked = []
+    open_at_removal = []
+    locked_at_removal = []
+
+    def spy(state):
+        if state.is_select and state.statement._for_update_arg is not None:
+            locked.append(state.statement.column_descriptions[0]["entity"])
+
+    def answer(address, workspace_id, days, dry_run, timeout):
+        if not dry_run:
+            open_at_removal.append(db_session.in_transaction())
+            locked_at_removal.extend(locked)
+        return asked(address, workspace_id, days, dry_run, timeout)
+
+    event.listen(db_session, "do_orm_execute", spy)
+    try:
+        summary = retention.sweep(db_session, enforce=True, ask=answer)
+    finally:
+        event.remove(db_session, "do_orm_execute", spy)
+
+    assert summary["removed"] == 1
+    assert open_at_removal == [True]
+    assert {PlatformSwitch, User, Workspace} <= set(locked_at_removal)
+    assert not db_session.in_transaction()
 
 
 @pytest.fixture
