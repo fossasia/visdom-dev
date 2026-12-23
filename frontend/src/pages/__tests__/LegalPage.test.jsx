@@ -66,12 +66,11 @@ describe('LegalPage', () => {
     );
   });
 
- it.each([
-  ['Back to sign in', '/login'],
-  ['Privacy', '/privacy'],
-  ['Cookies', '/cookies'],
-])('forwards location.state.from when clicking %s', (linkName, expectedPath) => {
-
+  it.each([
+    ['Back to sign in', '/login'],
+    ['Privacy', '/privacy'],
+    ['Cookies', '/cookies'],
+  ])('forwards location.state.from when clicking %s', (linkName, expectedPath) => {
     const returnTo = { pathname: '/share/xyz', search: '?token=1' };
 
     render(
@@ -83,9 +82,9 @@ describe('LegalPage', () => {
             path="/privacy"
             element={
               <>
-            <LegalPage title="Privacy" sections={sampleSections} />
-            <LocationSpy/>
-            </>
+                <LegalPage title="Privacy" sections={sampleSections} />
+                <LocationSpy />
+              </>
             }
           />
           <Route path="/login" element={<LocationSpy />} />
@@ -94,10 +93,10 @@ describe('LegalPage', () => {
       </MemoryRouter>
     );
 
-fireEvent.click(screen.getByRole('link', { name: linkName }));
-expect(screen.getByTestId('location-spy')).toHaveTextContent(
-  `${expectedPath}?src=login|${JSON.stringify({ from: returnTo })}`
-);
-
+    fireEvent.click(screen.getByRole('link', { name: linkName }));
+    expect(screen.getByTestId('location-spy')).toHaveTextContent(
+      `${expectedPath}?src=login|${JSON.stringify({ from: returnTo })}`
+    );
   });
+
 });
