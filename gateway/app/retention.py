@@ -117,15 +117,16 @@ def sweepable(db: Session) -> list[Workspace]:
 
 
 def unchanged(db: Session, workspace, days) -> bool:
-    """Whether the workspace still has the owner and window it was read with.
+    """Whether the workspace still has the owner, window and notice it was read with.
 
     Everything the window depends on is locked, and stays locked until the
     caller ends the transaction: the bypass switch for everyone, the owner's
-    account (plan and personal bypass), then the workspace row (owner). This is
-    the order plan and bypass writers take them in, so a sweep cannot deadlock
-    with them. A change in progress either finishes before this reads or waits
-    until the caller commits. A workspace suspended or trashed since it was
-    selected is no longer one the sweep visits.
+    account (plan and personal bypass), then the workspace row (owner and
+    notice). A change in progress either finishes before this reads or waits
+    until the caller commits. The workspace lock is taken without waiting,
+    because ``transfer_ownership`` locks the workspace first and then an
+    account, so waiting here while holding the owner's lock could deadlock. A
+    workspace that is locked, suspended or trashed is skipped for this pass.
     """
     db.query(PlatformSwitch).filter(PlatformSwitch.name == bypass.EVERYONE).with_for_update(
         read=True
@@ -136,15 +137,16 @@ def unchanged(db: Session, workspace, days) -> bool:
         db.query(Workspace)
         .filter(Workspace.id == workspace.id)
         .populate_existing()
-        .with_for_update()
+        .with_for_update(skip_locked=True)
         .first()
     )
     if current is None or not current.is_active or current.trashed_at is not None:
         return False
     if current.created_by != workspace.created_by:
         return False
+    if (current.retention_notice or {}) != (workspace.retention_notice or {}):
+        return False
     return window_for(db, current) == days
-
 
 def ask_instance(address: str, workspace_id, days, dry_run: bool, timeout: float) -> dict | None:
     """One instance's answer about one workspace, or None if it did not give one."""

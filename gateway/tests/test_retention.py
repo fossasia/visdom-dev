@@ -13,7 +13,7 @@ import uuid
 import pytest
 from sqlalchemy import event
 
-from app import retention
+from app import retention, retention_reset
 from app.models import Plan, PlatformSwitch, User, Workspace, utcnow
 
 
@@ -983,3 +983,25 @@ def test_a_plan_change_during_delivery_is_not_stamped_as_already_warned(
     assert retention.warn_owners(db_session, ask=Recorder(), now=NOW) == 0
     db_session.refresh(workspace)
     assert workspace.retention_warned_at is None
+
+def test_a_notice_cleared_during_the_sweep_stops_the_removal(db_session, instances, rules, mailbox):
+    """A plan change to the same window clears the notice but not the window."""
+    rules(enforce=True, warn=3)
+    workspace = _workspace(db_session, _owner(db_session, "free"), slug="reset")
+    _noticed(db_session, workspace, days_ago=10, envs=["january"])
+    asked = Recorder(loaded_at="visdom-2:8097")
+
+    def reset_then_answer(address, workspace_id, days, dry_run, timeout):
+        if not asked.calls:
+            retention_reset.clear(workspace)
+            db_session.commit()
+        return asked(address, workspace_id, days, dry_run, timeout)
+
+    summary = retention.sweep(db_session, enforce=True, ask=reset_then_answer)
+
+    dry_runs = [call for call in asked.calls if call["dry_run"]]
+    removals = [call for call in asked.calls if not call["dry_run"]]
+    assert len(dry_runs) == 2
+    assert summary["with_expired"] == 1
+    assert removals == []
+    assert summary["removed"] == 0
