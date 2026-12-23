@@ -16,20 +16,29 @@ def _admin_row(db_session, email: str, role: str = roles.ADMIN, *, is_active: bo
     return member
 
 
+def _grant_rows(db_session) -> list[tuple[object, ...]]:
+    return [
+        (row.permission, row.role, row.admin_user_id, row.granted_by)
+        for row in db_session.query(StaffGrant).all()
+    ]
+
+
 def test_held_by_only_applies_to_admins_and_merges_valid_grants(db_session):
     admin = _admin_row(db_session, "admin-one@example.com")
+    other_admin = _admin_row(db_session, "admin-two@example.com")
     superadmin = _admin_row(db_session, "super-one@example.com", roles.SUPERADMIN)
     support = _admin_row(db_session, "support-one@example.com", roles.SUPPORT)
 
     db_session.add_all(
         [
+            StaffGrant(permission=permissions.SEE_AUDIT, role=roles.ADMIN),
             StaffGrant(permission=permissions.TRASH_ACCOUNTS, role=roles.ADMIN),
             StaffGrant(permission=permissions.TRASH_ACCOUNTS, admin_user_id=admin.id),
-            StaffGrant(permission=permissions.SEE_AUDIT, admin_user_id=admin.id),
+            StaffGrant(permission=permissions.DELETE_ACCOUNTS, admin_user_id=other_admin.id),
             StaffGrant(permission="unknown_perm", role=roles.ADMIN),
             StaffGrant(permission="unknown_perm", admin_user_id=admin.id),
-            StaffGrant(permission=permissions.SEE_AUDIT, admin_user_id=superadmin.id),
-            StaffGrant(permission=permissions.SEE_AUDIT, admin_user_id=support.id),
+            StaffGrant(permission=permissions.DELETE_ACCOUNTS, admin_user_id=superadmin.id),
+            StaffGrant(permission=permissions.DELETE_ACCOUNTS, admin_user_id=support.id),
         ]
     )
     db_session.commit()
@@ -38,6 +47,13 @@ def test_held_by_only_applies_to_admins_and_merges_valid_grants(db_session):
         permissions.SEE_AUDIT,
         permissions.TRASH_ACCOUNTS,
     ]
+    other_held = permissions.held_by(db_session, other_admin)
+    assert len(other_held) == 3
+    assert set(other_held) == {
+        permissions.DELETE_ACCOUNTS,
+        permissions.SEE_AUDIT,
+        permissions.TRASH_ACCOUNTS,
+    }
     assert permissions.held_by(db_session, superadmin) == []
     assert permissions.held_by(db_session, support) == []
 
@@ -110,31 +126,31 @@ def test_save_updates_grants_ignores_invalid_entries_and_keeps_unlisted_rows(db_
         {"granted": True, "permission": permissions.TRASH_ACCOUNTS, "to": "active@example.com"},
     ]
 
-    rows = db_session.query(StaffGrant).all()
+    expected_rows = {
+        (permissions.SEE_AUDIT, None, inactive_admin.id, None),
+        (permissions.SEE_AUDIT, roles.ADMIN, None, "lead@example.com"),
+        (permissions.TRASH_ACCOUNTS, None, active_admin.id, "lead@example.com"),
+    }
+    rows = _grant_rows(db_session)
     assert len(rows) == 3
-    assert all(
-        row.granted_by == "lead@example.com"
-        for row in rows
-        if row.admin_user_id != inactive_admin.id
-    )
+    assert set(rows) == expected_rows
 
-    # Identical state produces zero changes.
     assert (
         permissions.save(
             db_session,
             group={permissions.SEE_AUDIT},
             single={(permissions.TRASH_ACCOUNTS, str(active_admin.id))},
-            by="lead@example.com",
+            by="other-lead@example.com",
         )
         == []
     )
+    unchanged_rows = _grant_rows(db_session)
+    assert len(unchanged_rows) == 3
+    assert set(unchanged_rows) == expected_rows
 
-    # Revoking active grants preserves the dormant admin's existing grant.
     revoked = permissions.save(db_session, group=set(), single=set(), by="lead@example.com")
     assert revoked == [
         {"granted": False, "permission": permissions.SEE_AUDIT, "to": "every admin"},
         {"granted": False, "permission": permissions.TRASH_ACCOUNTS, "to": "active@example.com"},
     ]
-    remaining = db_session.query(StaffGrant).all()
-    assert len(remaining) == 1
-    assert remaining[0].admin_user_id == inactive_admin.id
+    assert _grant_rows(db_session) == [(permissions.SEE_AUDIT, None, inactive_admin.id, None)]
