@@ -28,6 +28,7 @@ def admin_client(db_session, monkeypatch):
     with TestClient(app) as client:
         use_session(client, staff_db, "staff@example.com")
         client.staff_db = staff_db
+        client.headers["Origin"] = str(client.base_url).rstrip("/")
         yield client
     staff_db.close()
 
@@ -243,3 +244,23 @@ def test_staff_who_cannot_switch_it_are_still_told_it_is_on(admin_client):
     page = admin_client.get("/admin/user/list").text
     assert 'class="ap-env is-bypass"' in page
     assert "/admin/limit-bypass" not in page
+
+
+@pytest.mark.parametrize("headers", [{}, {"Origin": "http://other.testserver"}])
+def test_limit_bypass_post_without_panels_origin_changes_nothing(admin_client, headers):
+    from app import bypass
+    from app.models import AdminAction
+
+    db = admin_client.staff_db
+    del admin_client.headers["Origin"]
+    response = admin_client.post(
+        "/admin/limit-bypass",
+        data={"intent": "everyone_on"},
+        headers=headers,
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 403
+    db.expire_all()
+    assert bypass.for_everyone(db) is False
+    assert db.query(AdminAction).filter(AdminAction.model == "PlatformSwitch").count() == 0

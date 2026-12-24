@@ -56,6 +56,7 @@ def admin_client(db_session, monkeypatch):
     with TestClient(app) as client:
         use_session(client, staff_db, "staff@example.com")
         client.staff_db = staff_db
+        client.headers["Origin"] = str(client.base_url).rstrip("/")
         yield client
     staff_db.close()
 
@@ -941,6 +942,25 @@ def test_saving_the_same_permissions_changes_nothing(admin_client):
     again = _grant(admin_client, group=["see_audit"])
     assert "notice_kind=info" in again.headers["location"]
     assert db.query(AdminAction).count() == before
+
+
+@pytest.mark.parametrize("headers", [{}, {"Origin": "http://other.testserver"}])
+def test_permissions_post_without_panels_origin_changes_nothing(admin_client, headers):
+    from app.admin import permissions
+    from app.models import AdminAction
+
+    db = admin_client.staff_db
+    create_staff(db, "protected-admin@example.com", "admin")
+    _grant(admin_client, group=["see_audit"])
+    before_actions = db.query(AdminAction).count()
+
+    del admin_client.headers["Origin"]
+    response = admin_client.post("/admin/permissions", data={}, headers=headers, follow_redirects=False)
+
+    assert response.status_code == 403
+    db.expire_all()
+    assert "see_audit" in permissions.table(db)["group"]
+    assert db.query(AdminAction).count() == before_actions
 
 
 def test_an_unknown_permission_is_ignored(admin_client):
