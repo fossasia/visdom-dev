@@ -516,6 +516,10 @@ def test_support_sees_the_leftovers_but_cannot_delete_them(admin_client):
         ("/admin/janitor?section=invites", {"Referer": "http://other.testserver/admin/janitor"}),
         ("/admin/account-trash", {}),
         ("/admin/plan-moves", {"Origin": "http://other.testserver"}),
+        ("/admin/permissions", {}),
+        ("/admin/permissions", {"Origin": "http://other.testserver"}),
+        ("/admin/limit-bypass", {}),
+        ("/admin/limit-bypass", {"Origin": "http://other.testserver"}),
     ],
 )
 def test_staff_forms_require_the_panels_origin(admin_client, path, headers):
