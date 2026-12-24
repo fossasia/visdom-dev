@@ -72,9 +72,9 @@ def _capture_row_lookups(db, action):
     lookups = [
         (statement, parameters)
         for statement, parameters in statements
-        if "from workspace_usage_hours" in statement.lower()
-        and "(workspace_usage_hours.workspace_id, workspace_usage_hours.hour_start) in"
-        in statement.lower()
+        if statement.lstrip().lower().startswith("select")
+        and "from workspace_usage_hours" in statement.lower()
+        and "max(workspace_usage_hours.hour_start)" not in statement.lower()
     ]
     return result, lookups
 
@@ -457,6 +457,11 @@ def test_rollup_row_preload_chunks_large_candidate_sets(
     )
 
     assert folded == 5
+    assert all(
+        "(workspace_usage_hours.workspace_id, workspace_usage_hours.hour_start) in"
+        in statement.lower()
+        for statement, _parameters in lookups
+    )
     assert [len(parameters) for _statement, parameters in lookups] == [4, 4, 2]
 
 
