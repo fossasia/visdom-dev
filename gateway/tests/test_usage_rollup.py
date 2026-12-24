@@ -79,6 +79,18 @@ def _capture_row_lookups(db, action):
     return result, lookups
 
 
+def _bound_workspace_hour_pairs(lookups):
+    pairs = []
+    for _statement, parameters in lookups:
+        for index in range(0, len(parameters), 2):
+            workspace_id = uuid.UUID(str(parameters[index]))
+            bucket = parameters[index + 1]
+            if not isinstance(bucket, datetime.datetime):
+                bucket = datetime.datetime.fromisoformat(str(bucket))
+            pairs.append((workspace_id, bucket.replace(tzinfo=None)))
+    return pairs
+
+
 def test_the_hour_bucket_is_the_top_of_the_hour():
     moment = datetime.datetime(2026, 5, 4, 13, 47, 31, 900, UTC)
     assert usage_rollup.hour_start(moment) == datetime.datetime(2026, 5, 4, 13, tzinfo=UTC)
@@ -428,18 +440,46 @@ def test_rollup_rows_are_preloaded_in_one_batched_query(
         make_workspace(make_user())["id"]
         for _ in range(4)
     ]
+    when = datetime.datetime(2026, 5, 4, 13, tzinfo=UTC)
+    existing = WorkspaceUsageHour(
+        workspace_id=uuid.UUID(workspace_ids[1]),
+        hour_start=when,
+        writes=9,
+        broadcasts=0,
+        broadcast_bytes=0,
+        active_minutes=0,
+        peak_bytes=0,
+        current_bytes=0,
+        minutes_mask=0,
+    )
+    db_session.add(existing)
+    db_session.commit()
     totals = {workspace_id: _slot(writes=1) for workspace_id in workspace_ids}
 
     folded, lookups = _capture_row_lookups(
-        db_session, lambda: usage_rollup.record(db_session, totals)
+        db_session, lambda: usage_rollup.record(db_session, totals, when=when)
     )
 
     assert folded == 4
     assert len(lookups) == 1
-    statement, parameters = lookups[0]
+    statement, _parameters = lookups[0]
     assert "workspace_usage_hours.workspace_id, workspace_usage_hours.hour_start" in statement.lower()
     assert " in (values " in statement.lower()
-    assert len(parameters) == 8
+    expected_pairs = {
+        (uuid.UUID(workspace_id), when.replace(tzinfo=None))
+        for workspace_id in workspace_ids
+    }
+    bound_pairs = _bound_workspace_hour_pairs(lookups)
+    assert len(bound_pairs) == len(set(bound_pairs))
+    assert set(bound_pairs) == expected_pairs
+
+    db_session.flush()
+    rows = db_session.query(WorkspaceUsageHour).all()
+    assert len(rows) == 4
+    assert db_session.get(
+        WorkspaceUsageHour, (uuid.UUID(workspace_ids[1]), when)
+    ) is existing
+    assert existing.writes == 10
 
 
 def test_rollup_row_preload_chunks_large_candidate_sets(
@@ -449,11 +489,31 @@ def test_rollup_row_preload_chunks_large_candidate_sets(
         make_workspace(make_user())["id"]
         for _ in range(5)
     ]
+    when = datetime.datetime(2026, 5, 4, 13, tzinfo=UTC)
+    existing_rows = [
+        WorkspaceUsageHour(
+            workspace_id=uuid.UUID(workspace_id),
+            hour_start=when,
+            writes=initial_writes,
+            broadcasts=0,
+            broadcast_bytes=0,
+            active_minutes=0,
+            peak_bytes=0,
+            current_bytes=0,
+            minutes_mask=0,
+        )
+        for workspace_id, initial_writes in (
+            (workspace_ids[0], 10),
+            (workspace_ids[4], 20),
+        )
+    ]
+    db_session.add_all(existing_rows)
+    db_session.commit()
     totals = {workspace_id: _slot(writes=1) for workspace_id in workspace_ids}
     monkeypatch.setattr(usage_rollup, "_ROW_LOOKUP_BATCH_SIZE", 2)
 
     folded, lookups = _capture_row_lookups(
-        db_session, lambda: usage_rollup.record(db_session, totals)
+        db_session, lambda: usage_rollup.record(db_session, totals, when=when)
     )
 
     assert folded == 5
@@ -463,6 +523,24 @@ def test_rollup_row_preload_chunks_large_candidate_sets(
         for statement, _parameters in lookups
     )
     assert [len(parameters) for _statement, parameters in lookups] == [4, 4, 2]
+    expected_pairs = {
+        (uuid.UUID(workspace_id), when.replace(tzinfo=None))
+        for workspace_id in workspace_ids
+    }
+    bound_pairs = _bound_workspace_hour_pairs(lookups)
+    assert len(bound_pairs) == len(set(bound_pairs))
+    assert set(bound_pairs) == expected_pairs
+
+    db_session.flush()
+    rows = db_session.query(WorkspaceUsageHour).all()
+    assert len(rows) == 5
+    for workspace_id, existing in zip(
+        (workspace_ids[0], workspace_ids[4]), existing_rows, strict=True
+    ):
+        assert db_session.get(
+            WorkspaceUsageHour, (uuid.UUID(workspace_id), when)
+        ) is existing
+        assert existing.writes == (11 if workspace_id == workspace_ids[0] else 21)
 
 
 def test_record_skips_rollup_lookup_when_no_rows_are_candidates(
