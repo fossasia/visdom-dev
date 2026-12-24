@@ -35,7 +35,7 @@ import datetime
 import logging
 import uuid
 
-from sqlalchemy import text
+from sqlalchemy import text, tuple_
 from sqlalchemy.orm import Session
 
 from app import heartbeat
@@ -47,6 +47,7 @@ _TICK_LOCK = 7234091
 _LARGEST = 2**63 - 1
 _LAST_HOUR = 253402300799 // 3600
 _FULL_MASK = (1 << 60) - 1
+_ROW_LOOKUP_BATCH_SIZE = 400
 
 
 def hour_start(moment: datetime.datetime | None = None) -> datetime.datetime:
@@ -171,31 +172,62 @@ def _as_uuid(value):
         return None
 
 
-def _row(db: Session, rows: dict, workspace_id, bucket) -> WorkspaceUsageHour:
-    key = (workspace_id, bucket)
+def _row_key(workspace_id, bucket, dialect_name):
+    """Make database-returned datetimes comparable to the lookup bucket."""
+    if dialect_name == "sqlite":
+        bucket = bucket.replace(tzinfo=None)
+    else:
+        if bucket.tzinfo is None:
+            bucket = bucket.replace(tzinfo=datetime.timezone.utc)
+        bucket = bucket.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    return workspace_id, bucket
+
+
+def _preload_rows(db: Session, candidates: dict, dialect_name: str) -> dict:
+    """Load existing rollups for the candidate workspace/hour pairs in batches."""
+    rows = {}
+    if not candidates:
+        return rows
+
+    keys = list(candidates)
+    for start in range(0, len(keys), _ROW_LOOKUP_BATCH_SIZE):
+        chunk = keys[start : start + _ROW_LOOKUP_BATCH_SIZE]
+        for row in (
+            db.query(WorkspaceUsageHour)
+            .filter(
+                tuple_(
+                    WorkspaceUsageHour.workspace_id,
+                    WorkspaceUsageHour.hour_start,
+                ).in_([candidates[key] for key in chunk])
+            )
+            .all()
+        ):
+            rows[_row_key(row.workspace_id, row.hour_start, dialect_name)] = row
+    return rows
+
+
+def _row(
+    db: Session,
+    rows: dict,
+    workspace_id,
+    bucket,
+    dialect_name: str,
+) -> WorkspaceUsageHour:
+    key = _row_key(workspace_id, bucket, dialect_name)
     if key in rows:
         return rows[key]
-    row = (
-        db.query(WorkspaceUsageHour)
-        .filter(
-            WorkspaceUsageHour.workspace_id == workspace_id,
-            WorkspaceUsageHour.hour_start == bucket,
-        )
-        .first()
+    row = WorkspaceUsageHour(
+        workspace_id=workspace_id,
+        hour_start=bucket,
+        active_minutes=0,
+        writes=0,
+        broadcasts=0,
+        broadcast_bytes=0,
+        peak_bytes=0,
+        current_bytes=0,
+        minutes_mask=0,
     )
-    if row is None:
-        row = WorkspaceUsageHour(
-            workspace_id=workspace_id,
-            hour_start=bucket,
-            active_minutes=0,
-            writes=0,
-            broadcasts=0,
-            broadcast_bytes=0,
-            peak_bytes=0,
-            current_bytes=0,
-            minutes_mask=0,
-        )
-        db.add(row)
+    db.add(row)
     rows[key] = row
     return row
 
@@ -210,8 +242,9 @@ def record(db: Session, totals: dict, when: datetime.datetime | None = None) -> 
     stored = latest_storage(db, ids)
 
     bucket = hour_start(when)
-    rows: dict = {}
-    folded = 0
+    dialect_name = db.get_bind().dialect.name
+    folds = []
+    candidates = {}
     for workspace_id, slot in totals.items():
         as_uuid = wanted[workspace_id]
         if as_uuid is None or str(as_uuid) not in known:
@@ -221,14 +254,29 @@ def record(db: Session, totals: dict, when: datetime.datetime | None = None) -> 
         minutes = active_minutes_from(slot["mask"])
         if not worked and not minutes:
             continue
+        folds.append((as_uuid, slot, worked, minutes))
         if worked:
-            row = _row(db, rows, as_uuid, bucket)
+            candidates[_row_key(as_uuid, bucket, dialect_name)] = (
+                as_uuid,
+                bucket,
+            )
+        if minutes:
+            activity_bucket = hour_of(slot["hour"])
+            candidates[
+                _row_key(as_uuid, activity_bucket, dialect_name)
+            ] = (as_uuid, activity_bucket)
+
+    rows = _preload_rows(db, candidates, dialect_name)
+    folded = 0
+    for as_uuid, slot, worked, minutes in folds:
+        if worked:
+            row = _row(db, rows, as_uuid, bucket, dialect_name)
             for name in _COUNTERS:
                 setattr(row, name, (getattr(row, name) or 0) + slot[name])
             row.peak_bytes = max(row.peak_bytes or 0, slot["peak_bytes"])
             row.current_bytes = slot["peak_bytes"]
         if minutes:
-            row = _row(db, rows, as_uuid, hour_of(slot["hour"]))
+            row = _row(db, rows, as_uuid, hour_of(slot["hour"]), dialect_name)
             row.minutes_mask = (row.minutes_mask or 0) | slot["mask"]
             row.active_minutes = max(
                 row.active_minutes or 0, active_minutes_from(row.minutes_mask)

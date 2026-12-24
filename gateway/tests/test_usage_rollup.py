@@ -7,6 +7,9 @@ wrong: differencing a sum across instances, losing the baseline on a restart,
 and more than one worker folding the same tick.
 """
 import datetime
+import uuid
+
+from sqlalchemy import event
 
 from app import usage_rollup
 from app.models import UsageBaseline, WorkspaceUsageHour
@@ -41,6 +44,39 @@ def _epoch_hour(year, month, day, hour):
 
 def _rows(db):
     return db.query(WorkspaceUsageHour).all()
+
+
+def _slot(writes=0, broadcasts=0, peak_bytes=0, hour=None, mask=0):
+    return {
+        "writes": writes,
+        "broadcasts": broadcasts,
+        "broadcast_bytes": 0,
+        "peak_bytes": peak_bytes,
+        "hour": hour,
+        "mask": mask,
+    }
+
+
+def _capture_row_lookups(db, action):
+    statements = []
+    connection = db.connection()
+
+    def capture(_conn, _cursor, statement, parameters, _context, _many):
+        statements.append((statement, parameters))
+
+    event.listen(connection, "before_cursor_execute", capture)
+    try:
+        result = action()
+    finally:
+        event.remove(connection, "before_cursor_execute", capture)
+    lookups = [
+        (statement, parameters)
+        for statement, parameters in statements
+        if "from workspace_usage_hours" in statement.lower()
+        and "(workspace_usage_hours.workspace_id, workspace_usage_hours.hour_start) in"
+        in statement.lower()
+    ]
+    return result, lookups
 
 
 def test_the_hour_bucket_is_the_top_of_the_hour():
@@ -323,3 +359,116 @@ def test_a_workspace_emptied_out_drops_to_zero_storage(
     workspace_id = _rows(db_session)[0].workspace_id
     assert latest_storage(db_session, [workspace_id]) == {workspace_id: 0}
     assert len(_rows(db_session)) == 2
+
+
+def test_existing_and_missing_rollup_rows_keep_exact_totals_across_samples(
+    client, make_user, make_workspace, db_session
+):
+    first = make_workspace(make_user())["id"]
+    second = make_workspace(make_user())["id"]
+    when = datetime.datetime(2026, 5, 4, 14, tzinfo=UTC)
+    hour = _epoch_hour(2026, 5, 4, 13)
+    db_session.add(
+        WorkspaceUsageHour(
+            workspace_id=uuid.UUID(first),
+            hour_start=when,
+            active_minutes=1,
+            writes=7,
+            broadcasts=2,
+            broadcast_bytes=3,
+            peak_bytes=80,
+            current_bytes=70,
+            minutes_mask=0b1,
+        )
+    )
+    db_session.commit()
+
+    for writes, broadcasts, first_bytes, second_bytes in (
+        (100, 10, 100, 200),
+        (110, 15, 120, 240),
+        (110, 15, 120, 240),
+    ):
+        _tick(
+            db_session,
+            (
+                A,
+                True,
+                [
+                    _entry(first, writes=writes, broadcasts=broadcasts, stored=first_bytes, hour=hour, mask=0b11),
+                    _entry(
+                        second,
+                        writes=writes * 2,
+                        broadcasts=broadcasts * 2,
+                        stored=second_bytes,
+                        hour=hour,
+                        mask=0b1,
+                    ),
+                ],
+            ),
+            when=when,
+        )
+
+    rows = {(str(row.workspace_id), row.hour_start.hour): row for row in _rows(db_session)}
+    assert set(rows) == {(first, 14), (first, 13), (second, 14), (second, 13)}
+    first_primary, first_activity = rows[(first, 14)], rows[(first, 13)]
+    second_primary, second_activity = rows[(second, 14)], rows[(second, 13)]
+    assert (first_primary.writes, first_primary.broadcasts) == (17, 7)
+    assert (first_primary.peak_bytes, first_primary.current_bytes) == (120, 120)
+    assert (first_primary.minutes_mask, first_primary.active_minutes) == (0b1, 1)
+    assert (first_activity.minutes_mask, first_activity.active_minutes) == (0b11, 2)
+    assert (second_primary.writes, second_primary.broadcasts) == (20, 10)
+    assert (second_primary.peak_bytes, second_primary.current_bytes) == (240, 240)
+    assert (second_activity.minutes_mask, second_activity.active_minutes) == (0b1, 1)
+
+
+def test_rollup_rows_are_preloaded_in_one_batched_query(
+    client, make_user, make_workspace, db_session
+):
+    workspace_ids = [
+        make_workspace(make_user())["id"]
+        for _ in range(4)
+    ]
+    totals = {workspace_id: _slot(writes=1) for workspace_id in workspace_ids}
+
+    folded, lookups = _capture_row_lookups(
+        db_session, lambda: usage_rollup.record(db_session, totals)
+    )
+
+    assert folded == 4
+    assert len(lookups) == 1
+    statement, parameters = lookups[0]
+    assert "workspace_usage_hours.workspace_id, workspace_usage_hours.hour_start" in statement.lower()
+    assert " in (values " in statement.lower()
+    assert len(parameters) == 8
+
+
+def test_rollup_row_preload_chunks_large_candidate_sets(
+    client, make_user, make_workspace, db_session, monkeypatch
+):
+    workspace_ids = [
+        make_workspace(make_user())["id"]
+        for _ in range(5)
+    ]
+    totals = {workspace_id: _slot(writes=1) for workspace_id in workspace_ids}
+    monkeypatch.setattr(usage_rollup, "_ROW_LOOKUP_BATCH_SIZE", 2)
+
+    folded, lookups = _capture_row_lookups(
+        db_session, lambda: usage_rollup.record(db_session, totals)
+    )
+
+    assert folded == 5
+    assert [len(parameters) for _statement, parameters in lookups] == [4, 4, 2]
+
+
+def test_record_skips_rollup_lookup_when_no_rows_are_candidates(
+    client, make_user, make_workspace, db_session
+):
+    workspace_id = make_workspace(make_user())["id"]
+
+    folded, lookups = _capture_row_lookups(
+        db_session,
+        lambda: usage_rollup.record(db_session, {workspace_id: _slot()}),
+    )
+
+    assert folded == 0
+    assert lookups == []
