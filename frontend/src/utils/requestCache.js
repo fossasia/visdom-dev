@@ -20,7 +20,9 @@ export const cachedGet = (key, fetcher, { ttl = DEFAULT_TTL_MS, force = false } 
   const started = generation;
   const request = fetcher()
     .then((value) => {
-      if (started === generation) entries.set(key, { value, expiresAt: Date.now() + ttl });
+      if (started === generation && inflight.get(key) === request) {
+        entries.set(key, { value, expiresAt: Date.now() + ttl });
+      }
       return value;
     })
     .finally(() => {
