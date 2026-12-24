@@ -13,7 +13,7 @@ spreads workspaces across several visdom instances.
 | `/api/v1/*`     | console gateway  | 8085  |
 | `/admin/*`      | staff console, in the gateway | 8085 |
 | `/vis/w/<slug>/*` | visdom server, for that workspace | 8097 |
-| `/vis/*`        | visdom server    | 8097  |
+| `/vis/*`        | visdom server (shared assets, or API clients with `X-Visdom-Workspace`) | 8097  |
 
 Unified origin: **http://localhost:8080**
 
