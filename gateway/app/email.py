@@ -80,7 +80,7 @@ def send_later(to: str, subject: str, body: str) -> None:
 def send_workspace_invite_email(to_email: str, workspace_name: str, invite_url: str) -> None:
     send_later(
         to_email,
-        f"You have been invited to {workspace_name} on Visdom",
+        f"You have been invited to {_one_line(workspace_name)} on Visdom",
         (
             f"You have been invited to join the workspace \"{workspace_name}\" on Visdom.\n\n"
             f"Sign in or create an account with this email address to accept:\n{invite_url}\n\n"
