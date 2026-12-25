@@ -5,6 +5,7 @@ import posixpath
 import re
 import shlex
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -19,8 +20,8 @@ _MAP_RE = re.compile(r'map\s+(".*?"|\S+)\s+\$([A-Za-z_][A-Za-z0-9_]*)\s*\{([^}]*
 
 
 def _normalize_nginx_uri(raw_path: str) -> str:
-    """Match nginx merge_slashes + dot-segment resolution on $uri (without query)."""
-    path = raw_path.split("?", 1)[0]
+    """Match nginx percent-decoding, merge_slashes, and dot-segment resolution."""
+    path = unquote(raw_path.split("?", 1)[0])
     collapsed = re.sub(r"/+", "/", path)
     trailing = collapsed.endswith("/") and collapsed != "/"
     resolved = posixpath.normpath(collapsed)
@@ -64,7 +65,7 @@ def _eval_map(expr: str, entries: list[tuple[str, str]], env: dict[str, str]) ->
             match = re.search(pattern, value)
             if match:
                 return _sub_vars(out, env, match)
-        elif value == key:
+        elif value.lower() == key.lower():
             return _sub_vars(out, env)
     return _sub_vars(default_val, env)
 
@@ -119,6 +120,20 @@ def _match_location(uri: str, locations: list[tuple[str, str, str]]) -> tuple[st
     return longest_prefix
 
 
+def _strip_nested_blocks(body: str) -> str:
+    """Keep only top-level directives inside a location body (ignore nested `{...}` blocks)."""
+    out = []
+    depth = 0
+    for ch in body:
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            out.append(ch)
+    return "".join(out)
+
+
 def _simulate_vis_request(config_path: Path, method: str, raw_target: str, workspace_header: str = "") -> dict:
     text = config_path.read_text(encoding="utf-8")
     maps = _parse_maps(text)
@@ -148,6 +163,15 @@ def _simulate_vis_request(config_path: Path, method: str, raw_target: str, works
         assert "proxy_set_header X-Visdom-Workspace $ws_slug;" in body
         assert env["shard_key"] not in ("", None), f"workspace route {raw_target!r} produced empty shard_key"
 
+    top_level_body = _strip_nested_blocks(body)
+    top_level_return = re.search(r"(?m)^\s*return\s+(\d{3})\b", top_level_body)
+    if top_level_return:
+        status_code = int(top_level_return.group(1))
+        return {"action": "return", "status": status_code, "location": (mod, pattern), "env": env}
+
+    assert re.search(r"\bproxy_pass\s+http://visdom_server\s*;", top_level_body), (
+        f"location {(mod, pattern)!r} does not proxy to visdom_server"
+    )
     return {"action": "proxy", "status": 200, "location": (mod, pattern), "env": env}
 
 
@@ -186,6 +210,10 @@ def test_unscoped_visdom_requests_without_workspace_are_rejected(config_path):
         ("GET", "/vis/w/alpha", ""),
         ("POST", "/vis/static/../events", ""),
         ("GET", "/vis/static/../env/main", ""),
+        ("GET", "/vis/static/%2e%2e/events", ""),
+        ("POST", "/vis/static/%2e%2e/events", ""),
+        ("GET", "/vis/user/STYLE.CSS", ""),
+        ("GET", "/vis/STATIC/js/main.js", ""),
         ("POST", "/vis/static/js/main.js", ""),
         ("POST", "/vis/user/style.css", ""),
         ("PUT", "/vis/user/style.css", ""),
