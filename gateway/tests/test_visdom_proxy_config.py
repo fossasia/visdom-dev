@@ -327,8 +327,12 @@ def test_verify_endpoint_does_not_check_workspace_so_proxy_must_gate_unscoped_pa
     ).json()["raw_key"]
 
     zero_token = zero_ws_user["headers"]["Authorization"].split(" ", 1)[1]
+    client.cookies.clear()
     as_zero_ws = client.get("/api/v1/auth/verify", headers={"Cookie": f"session_token={zero_token}"})
+    client.cookies.clear()
     as_scoped_key = client.get("/api/v1/auth/verify", headers={"X-API-KEY": ws_key})
 
     assert as_zero_ws.status_code == 200
+    assert as_zero_ws.json()["auth"] == "session"
     assert as_scoped_key.status_code == 200
+    assert as_scoped_key.json()["auth"] == "api_key"
