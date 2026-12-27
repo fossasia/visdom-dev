@@ -1,13 +1,19 @@
 # Copyright 2017-present, The Visdom Authors
 import asyncio
+import gzip
+import uuid
 from datetime import timedelta
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import WebhookDelivery, WebhookDeliveryAttempt, utcnow
+from app.database import Base
+from app.models import WebhookDelivery, WebhookDeliveryAttempt, WebhookEndpoint, utcnow
+from app.routers import webhooks
 from app.services import webhook_delivery as delivery_service
 from app.services import webhook_security
 
@@ -19,15 +25,27 @@ def delivery_environment(monkeypatch):
         "WEBHOOK_ENCRYPTION_KEY",
         Fernet.generate_key().decode(),
     )
-    monkeypatch.setattr(
-        delivery_service,
-        "resolve_webhook_url",
-        lambda url: (
-            httpx.URL(url).host,
-            httpx.URL(url).port,
-            ["93.184.216.34"],
-        ),
-    )
+    monkeypatch.setattr(webhooks, "validate_webhook_url", lambda url: True)
+
+    async def resolve(url, semaphore):
+        return httpx.URL(url).host, 443, ["93.184.216.34"]
+
+    monkeypatch.setattr(delivery_service, "async_resolve_webhook_url", resolve)
+
+
+class Stream(httpx.AsyncByteStream):
+    """An unread body, as a real transport returns it."""
+
+    def __init__(self, *chunks):
+        self.chunks = chunks
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+
+
+def reply(status, body=b"", headers=None):
+    return httpx.Response(status, stream=Stream(body), headers=headers)
 
 
 def test_retry_delay_uses_exponential_backoff():
@@ -232,7 +250,7 @@ def test_successful_http_delivery(
     def handler(request):
         captured["body"] = request.content
         captured["headers"] = dict(request.headers)
-        return httpx.Response(200, text="received")
+        return reply(200, b"received")
 
     processed = run_mock_delivery(
         monkeypatch, db_session, handler
@@ -298,7 +316,7 @@ def test_failed_http_delivery_schedules_retry(
     )
 
     def handler(request):
-        return httpx.Response(503, text="temporarily unavailable")
+        return reply(503, b"temporarily unavailable")
 
     processed = run_mock_delivery(
         monkeypatch, db_session, handler
@@ -336,7 +354,7 @@ def test_delivery_stops_after_maximum_attempts(
 
     original_async_client = httpx.AsyncClient
     transport = httpx.MockTransport(
-        lambda request: httpx.Response(503, text="server unavailable")
+        lambda request: reply(503, b"server unavailable")
     )
 
     def mock_client(**kwargs):
@@ -486,3 +504,179 @@ def test_approving_shared_link_request_enqueues_member_joined(
     assert delivery.payload["workspace_id"] == workspace["id"]
     assert delivery.payload["user_id"] == invitee["id"]
     assert delivery.payload["role"] == "member"
+
+
+@pytest.fixture
+def queued(client, db_session, make_user, make_workspace, delivery_environment):
+    user = make_user()
+    return prepare_queued_delivery(client, db_session, user, make_workspace(user))
+
+
+def attempts_of(db_session, delivery):
+    return (
+        db_session.query(WebhookDeliveryAttempt)
+        .filter_by(delivery_id=delivery.id)
+        .order_by(WebhookDeliveryAttempt.attempt_number)
+        .all()
+    )
+
+
+def test_response_body_is_capped_and_nul_free(monkeypatch, db_session, queued):
+    run_mock_delivery(monkeypatch, db_session, lambda request: reply(200, b"\x00ok" + b"a" * 10000))
+
+    body = attempts_of(db_session, queued)[0].response_body
+    assert body == "ok" + "a" * (delivery_service.MAX_RESPONSE_BODY_BYTES - 3)
+
+
+def test_compressed_response_is_not_decompressed(monkeypatch, db_session, queued):
+    bomb = gzip.compress(b"a" * 10_000_000)
+    seen = {}
+
+    def handler(request):
+        seen["accept"] = request.headers["accept-encoding"]
+        return reply(200, bomb, {"Content-Encoding": "gzip"})
+
+    run_mock_delivery(monkeypatch, db_session, handler)
+
+    assert seen["accept"] == "identity"
+    assert "aaaa" not in attempts_of(db_session, queued)[0].response_body
+    db_session.refresh(queued)
+    assert queued.status == "delivered"
+
+
+def test_broken_body_after_success_status_is_not_resent(monkeypatch, db_session, queued):
+    class Broken(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            raise httpx.ReadError("connection dropped")
+            yield b""
+
+    run_mock_delivery(monkeypatch, db_session, lambda request: httpx.Response(200, stream=Broken()))
+
+    db_session.refresh(queued)
+    assert queued.status == "delivered"
+
+
+@pytest.mark.parametrize("cause", ["inactive", "ssrf", "decrypt"])
+def test_permanent_errors_fail_at_once(monkeypatch, db_session, queued, cause):
+    if cause == "inactive":
+        queued.endpoint.is_active = False
+    elif cause == "decrypt":
+        queued.endpoint.secret_ciphertext = "not-a-token"
+    else:
+
+        async def rejected(url, semaphore):
+            return None
+
+        monkeypatch.setattr(delivery_service, "async_resolve_webhook_url", rejected)
+    db_session.commit()
+
+    run_mock_delivery(monkeypatch, db_session, lambda request: pytest.fail("must not send"))
+
+    db_session.refresh(queued)
+    assert (queued.status, queued.attempt_count, queued.next_retry_at) == ("failed", 1, None)
+
+
+@pytest.mark.parametrize("cause", ["dns", "key"])
+def test_transient_errors_are_retried(monkeypatch, db_session, queued, cause):
+    if cause == "key":
+        monkeypatch.setattr(settings, "WEBHOOK_ENCRYPTION_KEY", "malformed")
+    else:
+
+        async def unavailable(url, semaphore):
+            raise webhook_security.DNSResolutionError("timeout")
+
+        monkeypatch.setattr(delivery_service, "async_resolve_webhook_url", unavailable)
+
+    run_mock_delivery(monkeypatch, db_session, lambda request: pytest.fail("must not send"))
+
+    db_session.refresh(queued)
+    assert queued.status == "retry"
+
+
+def test_deadline_covers_dns(monkeypatch, db_session, queued):
+    async def stalled(url, semaphore):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(delivery_service, "async_resolve_webhook_url", stalled)
+    monkeypatch.setattr(delivery_service, "REQUEST_TIMEOUT_SECONDS", 0.05)
+
+    run_mock_delivery(monkeypatch, db_session, lambda request: reply(200))
+
+    db_session.refresh(queued)
+    assert queued.status == "retry"
+    assert attempts_of(db_session, queued)[0].error == "TimeoutError"
+
+
+def test_no_transaction_is_open_during_network_io(monkeypatch, db_session, queued):
+    seen = {}
+
+    def handler(request):
+        seen["open"] = db_session.in_transaction()
+        return reply(200)
+
+    run_mock_delivery(monkeypatch, db_session, handler)
+
+    assert seen == {"open": False}
+
+
+@pytest.mark.parametrize(
+    ("attempts", "expected"), [(1, ("delivered", 2)), (delivery_service.MAX_ATTEMPTS, ("failed", 5))]
+)
+def test_expired_lease_is_recovered(monkeypatch, db_session, queued, attempts, expected):
+    queued.status = "processing"
+    queued.attempt_count = attempts
+    queued.next_retry_at = utcnow() - timedelta(seconds=1)
+    db_session.add(WebhookDeliveryAttempt(delivery_id=queued.id, attempt_number=attempts))
+    db_session.commit()
+
+    run_mock_delivery(monkeypatch, db_session, lambda request: reply(200))
+
+    db_session.refresh(queued)
+    assert (queued.status, queued.attempt_count) == expected
+    assert attempts_of(db_session, queued)[0].error == "Delivery lease expired"
+
+
+def test_live_lease_is_not_taken(monkeypatch, db_session, queued):
+    queued.status = "processing"
+    queued.next_retry_at = utcnow() + timedelta(seconds=30)
+    db_session.commit()
+
+    processed = run_mock_delivery(monkeypatch, db_session, lambda request: pytest.fail("must not send"))
+
+    assert processed == 0
+
+
+def test_stale_worker_cannot_overwrite_a_newer_lease(db_session, queued):
+    stale = delivery_service._claim_next(db_session)
+    db_session.refresh(queued)
+    queued.next_retry_at = utcnow() - timedelta(seconds=1)
+    db_session.commit()
+    current = delivery_service._claim_next(db_session)
+
+    delivery_service._finalize(db_session, stale, delivery_service._Result(http_status=200), 1)
+
+    db_session.refresh(queued)
+    assert (queued.status, queued.attempt_count) == ("processing", current.attempt_number)
+
+
+def test_enqueue_respects_caller_rollback_on_sqlite(tmp_path):
+    """The shared fixtures already send BEGIN, so this needs its own database."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'savepoint.db'}")
+    Base.metadata.create_all(engine)
+    workspace_id = uuid.uuid4()
+    with Session(engine) as db:
+        db.add(
+            WebhookEndpoint(
+                workspace_id=workspace_id,
+                url="https://example.com/webhook",
+                secret_ciphertext="x",
+                events=["plan.updated"],
+            )
+        )
+        db.commit()
+
+        assert delivery_service.enqueue_event(db, workspace_id, "plan.updated", {}) == 1
+        db.rollback()
+
+        assert db.query(WebhookDelivery).count() == 0
+    engine.dispose()

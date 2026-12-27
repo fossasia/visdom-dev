@@ -140,17 +140,25 @@ def list_webhooks(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_member(db, workspace_id, current_user.id)
+    membership = _require_member(db, workspace_id, current_user.id)
 
-    return (
+    endpoints = (
         db.query(WebhookEndpoint)
-        .filter(
-            WebhookEndpoint.workspace_id == workspace_id,
-        )
+        .filter(WebhookEndpoint.workspace_id == workspace_id)
         .order_by(WebhookEndpoint.created_at.desc())
         .all()
     )
 
+    responses = [
+        WebhookEndpointResponse.model_validate(endpoint).model_dump()
+        for endpoint in endpoints
+    ]
+
+    if membership.role != "admin":
+        for response in responses:
+            response["url"] = None
+
+    return responses
 
 # --------------------------------------------------
 # Update webhook endpoint

@@ -8,7 +8,7 @@ from httpcore._backends.auto import AutoBackend
 
 def _normalize_hostname(hostname: str) -> str:
     """Normalize hostnames to lowercase ASCII IDNA form."""
-    return hostname.rstrip(".").encode("idna").decode("ascii").lower()
+    return hostname.encode("idna").decode("ascii").rstrip(".").lower()
 
 class PinnedIPBackend(httpcore.AsyncNetworkBackend):
     """Connect to a validated IP while preserving the original TLS hostname."""

@@ -571,7 +571,14 @@ def approve_member(
     """Approves a pending shared-link join request. Admins only."""
     _require_admin(db, workspace_id, current_user.id)
 
-    membership = _get_membership(db, workspace_id, user_id)
+    # Locked, so a concurrent approval waits and then sees "active".
+    membership = (
+        db.query(Membership)
+        .filter(Membership.workspace_id == workspace_id, Membership.user_id == user_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
     if not membership:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found in this workspace.")
     if membership.status != "pending_approval":

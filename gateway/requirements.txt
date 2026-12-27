@@ -20,3 +20,4 @@ anyio>=4.0.0,<4.15.0
 itsdangerous>=2.1.0
 stripe>=15.6.0,<16
 cryptography>=44.0.0
+dnspython>=2.8.0,<3

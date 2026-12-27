@@ -13,7 +13,7 @@ from app.config import settings
 from app.database import Base
 from app.dependencies import resolve_active_api_key
 from app.models import APIKey, User, utcnow
-from app.services import webhook_delivery as delivery_service
+from app.routers import webhooks
 
 KEYS = "/api/v1/keys"
 KEY_CHECK = "/api/v1/auth/key-check"
@@ -360,15 +360,7 @@ def delivery_environment(monkeypatch):
         "WEBHOOK_ENCRYPTION_KEY",
         Fernet.generate_key().decode(),
     )
-    monkeypatch.setattr(
-        delivery_service,
-        "resolve_webhook_url",
-        lambda url: (
-            "example.com",
-            443,
-            ["93.184.216.34"],
-        ),
-    )
+    monkeypatch.setattr(webhooks, "validate_webhook_url", lambda url: True)
 def test_revoking_api_key_enqueues_workspace_webhook(
     client,
     db_session,

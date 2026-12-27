@@ -25,18 +25,18 @@ class WebhookUpdate(BaseModel):
     events: Optional[list[WebhookEvent]] = Field(default=None, min_length=1)
     is_active: Optional[bool] = None
 
-    @field_validator("events", mode="before")
+    @field_validator("url", "events", "is_active", mode="before")
     @classmethod
-    def reject_null_events(cls, value):
+    def reject_null(cls, value, info):
         if value is None:
-            raise ValueError("events cannot be null")
+            raise ValueError(f"{info.field_name} cannot be null")
         return value
 
 
 class WebhookEndpointResponse(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
-    url: str
+    url: Optional[str] = None
     description: Optional[str] = None
     events: list[str]
     is_active: bool

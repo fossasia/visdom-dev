@@ -1,8 +1,10 @@
 import pytest
 from cryptography.fernet import Fernet
+from pydantic import ValidationError
 
 import app.routers.webhooks as webhook_router
 import app.services.webhook_security as webhook_security
+from app.schemas.webhook import WebhookUpdate
 
 WEBHOOK_URL = "https://example.com/webhook"
 WEBHOOK_PAYLOAD = {
@@ -48,6 +50,12 @@ def test_admin_can_create_update_and_delete_webhook(
 
     assert endpoint["url"] == WEBHOOK_URL
     assert endpoint["secret"]
+    listed = client.get(
+        f"/api/v1/workspaces/{workspace['id']}/webhooks",
+        headers=admin["headers"]
+    )
+    assert listed.status_code == 200
+    assert listed.json()[0]["url"] == WEBHOOK_URL
 
     endpoint_id = endpoint["id"]
     base_url = (
@@ -93,7 +101,9 @@ def test_member_can_list_but_cannot_modify_webhooks(
         headers=member["headers"],
     )
     assert listed.status_code == 200
-    assert len(listed.json()) == 1
+    listed_endpoint = listed.json()[0]
+    assert listed_endpoint["id"] == endpoint["id"]
+    assert listed_endpoint["url"] is None
 
     created = client.post(
         base_url,
@@ -182,3 +192,13 @@ def test_invalid_webhook_url_is_rejected(
     )
 
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize("field", ["url", "events", "is_active"])
+def test_update_rejects_explicit_null(field):
+    with pytest.raises(ValidationError):
+        WebhookUpdate(**{field: None})
+
+
+def test_update_allows_null_description():
+    assert WebhookUpdate(description=None).model_dump(exclude_unset=True) == {"description": None}

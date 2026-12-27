@@ -1,7 +1,7 @@
 """add workspace webhook support
 
 Revision ID: 879450c16b40
-Revises: df83b9c12a06
+Revises: c8d4a9e2f671
 Create Date: 2026-12-20 22:14:04.243323
 """
 

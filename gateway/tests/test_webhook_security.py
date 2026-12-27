@@ -1,6 +1,8 @@
 # Copyright 2017-present, The Visdom Authors
+import asyncio
 import socket
 
+import dns.exception
 import pytest
 from cryptography.fernet import Fernet
 
@@ -250,3 +252,52 @@ def test_resolver_rejects_dns_failure(monkeypatch):
         )
         is None
     )
+
+
+def resolve_async(url):
+    async def run():
+        return await webhook_security.async_resolve_webhook_url(url, asyncio.Semaphore(2))
+
+    return asyncio.run(run())
+
+
+def fake_dns(monkeypatch, records):
+    class Record:
+        def __init__(self, address):
+            self.address = address
+
+    class Resolver:
+        async def resolve(self, hostname, record_type, lifetime):
+            if record_type not in records:
+                raise dns.exception.Timeout()
+            return [Record(address) for address in records[record_type]]
+
+    monkeypatch.setattr(webhook_security.dns.asyncresolver, "Resolver", Resolver)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://@8.8.8.8/hook", "https://:@8.8.8.8/hook", "http://localhost\u3002/hook", "http://a.localhost\uff0e/"],
+)
+def test_forbidden_urls_are_rejected(url):
+    assert resolve_async(url) is None
+    assert webhook_security.resolve_webhook_url(url) is None
+
+
+def test_async_resolver_accepts_public_answers(monkeypatch):
+    fake_dns(monkeypatch, {"A": ["93.184.216.34"]})
+
+    assert resolve_async("https://example.com/") == ("example.com", 443, ["93.184.216.34"])
+
+
+def test_async_resolver_rejects_any_private_answer(monkeypatch):
+    fake_dns(monkeypatch, {"A": ["93.184.216.34"], "AAAA": ["::1"]})
+
+    assert resolve_async("https://example.com/") is None
+
+
+def test_async_resolver_raises_on_dns_failure(monkeypatch):
+    fake_dns(monkeypatch, {})
+
+    with pytest.raises(webhook_security.DNSResolutionError):
+        resolve_async("https://example.com/")
