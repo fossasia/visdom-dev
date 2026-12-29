@@ -146,7 +146,7 @@ def start_checkout(db: Session, user: User, plan: Plan) -> dict:
     )
     for stale in left_open.data:
         _call(lambda v1, sid=stale.id: v1.checkout.sessions.expire(sid))
-    tags = {"user_id": str(user.id), "plan_id": plan.id}
+    tags = {"user_id": str(user.id), "plan_id": plan.id, "price_id": plan.stripe_price_id}
     session = _call(
         lambda v1: v1.checkout.sessions.create(
             params={
@@ -254,10 +254,9 @@ def _record(db: Session, found: dict) -> Subscription | None:
     plan = db.query(Plan).filter(Plan.stripe_price_id == price).first() if price else None
     if price and plan is None:
         logging.warning("subscription %s is for price %s, which no plan uses", found.get("id"), price)
-    sold = (found.get("metadata") or {}).get("plan_id")
-    if plan is None and sold and db.get(Subscription, found["id"]) is None:
-        # The row follows plan changes made in the portal; this metadata does not.
-        plan = db.get(Plan, sold)
+    sold = found.get("metadata") or {}
+    if price and plan is None and sold.get("price_id") == price:
+        plan = db.get(Plan, sold.get("plan_id"))
 
     period_end = _moment(first.get("current_period_end") or found.get("current_period_end"))
     fields = {

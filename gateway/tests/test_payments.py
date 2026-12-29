@@ -417,6 +417,7 @@ def test_a_plan_changed_in_the_portal_outlasts_the_one_first_bought(client, make
     db_session.commit()
     _send(client, "customer.subscription.updated", {"id": "sub_1"})
     assert _account(db_session, user).tier == "enterprise"
+    assert db_session.get(Subscription, "sub_1").plan_id == "enterprise"
 
 
 def test_a_checkout_opened_before_the_price_was_replaced_still_buys_the_plan(client, make_user, fake, db_session):
@@ -428,6 +429,16 @@ def test_a_checkout_opened_before_the_price_was_replaced_still_buys_the_plan(cli
     fake.subscriptions["sub_1"] = _subscription(metadata=params["subscription_data"]["metadata"])
     _send(client, "customer.subscription.created", {"id": "sub_1"})
     assert _account(db_session, user).tier == "pro"
+
+
+def test_a_checkout_does_not_vouch_for_a_price_it_did_not_sell(client, make_user, fake, db_session):
+    user = make_user()
+    assert client.post(f"{BILLING}/checkout", json={"tier": "pro"}, headers=user["headers"]).status_code == 200
+    params = next(args for section, verb, args, _ in fake.calls if (section, verb) == ("sessions", "create"))
+    metadata = params["subscription_data"]["metadata"]
+    fake.subscriptions["sub_1"] = _subscription(price="price_unknown", metadata=metadata)
+    _send(client, "customer.subscription.updated", {"id": "sub_1"})
+    assert _account(db_session, user).tier == "free"
 
 
 def test_a_subscription_for_someone_unknown_changes_nothing(client, make_user, fake, db_session):
