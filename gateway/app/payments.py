@@ -254,16 +254,21 @@ def _record(db: Session, found: dict) -> Subscription | None:
     plan = db.query(Plan).filter(Plan.stripe_price_id == price).first() if price else None
     if price and plan is None:
         logging.warning("subscription %s is for price %s, which no plan uses", found.get("id"), price)
+    sold = (found.get("metadata") or {}).get("plan_id")
+    if plan is None and sold and db.get(Subscription, found["id"]) is None:
+        # The row follows plan changes made in the portal; this metadata does not.
+        plan = db.get(Plan, sold)
 
     period_end = _moment(first.get("current_period_end") or found.get("current_period_end"))
     fields = {
-        "plan_id": plan.id if plan else None,
         "price_id": price,
         "status": found.get("status") or "incomplete",
         "current_period_end": period_end,
         "ends_at": _moment(found.get("cancel_at")) or (period_end if found.get("cancel_at_period_end") else None),
         "updated_at": utcnow(),
     }
+    if plan is not None:
+        fields["plan_id"] = plan.id
     row = _write(db, found["id"], user, fields)
     if user.deletion_requested_at is not None and row.status in LIVE and row.ends_at is None:
         _call(lambda v1: v1.subscriptions.update(row.id, params={"cancel_at_period_end": True}))
