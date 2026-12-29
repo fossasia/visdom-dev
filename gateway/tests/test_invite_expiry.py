@@ -615,3 +615,28 @@ def test_pending_invites_keep_unexpired_legacy_and_expiry_disabled_rows(
     assert all_pending.status_code == 200
     assert {row["workspace"]["id"] for row in all_pending.json()} == {recent_ws["id"], legacy_ws["id"]}
 
+
+@pytest.mark.parametrize("days, status", [(29, "pending_acceptance"), (31, "pending_approval")])
+def test_a_share_link_replaces_only_an_expired_invite(
+    client, db_session, make_user, make_workspace, expiry, days, status
+):
+    """An expired invite cannot be accepted, so it must not block a join request."""
+    owner = make_user()
+    invitee = make_user()
+    workspace = make_workspace(owner)
+    _invite(client, owner, workspace, invitee["email"])
+    _age(db_session, days)
+    link = client.post(
+        f"/api/v1/workspaces/{workspace['id']}/share", json={"role": "viewer"}, headers=owner["headers"]
+    )
+    assert link.status_code == 201, link.text
+
+    joined = client.post(
+        f"/api/v1/workspaces/share/{link.json()['id']}/join", json={}, headers=invitee["headers"]
+    )
+
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["status"] == status
+    db_session.expire_all()
+    membership = db_session.query(Membership).filter(Membership.user_id == uuid.UUID(invitee["id"])).one()
+    assert membership.status == status
