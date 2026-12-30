@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, api } from '../context/AuthContext';
 import { Building2, CreditCard, Gauge, Key, LineChart, Link2, LogOut, User, Users } from 'lucide-react';
@@ -14,7 +14,6 @@ import PendingInvitesBanner from '../components/workspace/PendingInvitesBanner';
 import RetentionBanner from '../components/workspace/RetentionBanner';
 import SuspendedBanner from '../components/workspace/SuspendedBanner';
 import ProfileModal from '../components/ProfileModal';
-import { readScoped, writeScoped } from '../utils/storage';
 import { cachedGet, invalidate } from '../utils/requestCache';
 import { pickActiveWorkspace, requestedWorkspaceSlug, WORKSPACE_QUERY_PARAM } from '../utils/activeWorkspace';
 import { parseApiError } from '../utils/helpers';
@@ -31,7 +30,6 @@ const TABS = [
 
 const WORKSPACE_SCOPED_TABS = new Set(['workspaces', 'members', 'shared']);
 const TAB_IDS = new Set(TABS.map((tab) => tab.id));
-const ACTIVE_TAB_STORAGE_KEY = 'dashboard-active-tab';
 const DEFAULT_TAB = 'workspaces';
 const WORKSPACES_FETCH_TIMEOUT_MS = 10000;
 const WORKSPACES_LOAD_ERROR = 'Failed to load workspaces.';
@@ -56,12 +54,11 @@ const Dashboard = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const params = new URLSearchParams(location.search);
-  // Keep the existing session preference only for direct visits to the console root.
-  const tab = location.pathname === '/' && !location.search
-    ? readScoped(ACTIVE_TAB_STORAGE_KEY, user?.id)
-    : params.get('tab');
+  const tab = params.get('tab');
   const activeTab = TAB_IDS.has(tab) ? tab : DEFAULT_TAB;
   const requestedSlug = requestedWorkspaceSlug(params);
+  const initialSlug = useRef(requestedSlug);
+  const checkout = activeTab === 'billing' ? params.get('checkout') : null;
   const requested = workspaces.find((ws) => ws.slug === requestedSlug);
   const activeWorkspace = requested || fallbackWorkspace;
 
@@ -73,6 +70,7 @@ const Dashboard = () => {
   const showView = useCallback((slug, tabId, replace = false) => {
     const query = new URLSearchParams(location.search);
     query.set('tab', tabId);
+    query.delete('checkout');
     if (slug !== undefined) {
       query.delete(WORKSPACE_QUERY_PARAM);
       if (slug) query.set('ws', slug);
@@ -84,13 +82,21 @@ const Dashboard = () => {
     }
   }, [location, navigate]);
 
+  // Modal callbacks can finish after Back or Forward changed the current entry.
+  const latestView = useRef(showView);
+  useLayoutEffect(() => {
+    latestView.current = showView;
+  }, [showView]);
+
   // Don't discard a deep link before the workspace list arrives or on a failed load.
   const activeSlug = activeWorkspace?.slug;
   useEffect(() => {
     if (!workspacesLoading && !workspacesError) {
       showView(activeSlug ?? null, activeTab, true);
+    } else if (checkout) {
+      showView(undefined, activeTab, true);
     }
-  }, [activeSlug, activeTab, showView, workspacesLoading, workspacesError]);
+  }, [activeSlug, activeTab, checkout, showView, workspacesLoading, workspacesError]);
 
   usePageTitle(activeWorkspace?.name || 'Dashboard');
 
@@ -117,10 +123,6 @@ const Dashboard = () => {
       live = false;
     };
   }, [activeWorkspaceId]);
-
-  useEffect(() => {
-    writeScoped(ACTIVE_TAB_STORAGE_KEY, user?.id, activeTab);
-  }, [activeTab, user?.id]);
 
   const fetchWorkspaces = useCallback(async (force = false, { preserveError = false } = {}) => {
     const reqId = ++workspaceRequestIdRef.current;
@@ -163,8 +165,8 @@ const Dashboard = () => {
   }, []);
 
   useEffect(() => {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-fetchWorkspaces();
+    // Validate a bookmarked slug against fresh data before rewriting the URL.
+    fetchWorkspaces(Boolean(initialSlug.current));
     fetchPendingInvites();
   }, [fetchWorkspaces, fetchPendingInvites]);
 
@@ -192,7 +194,7 @@ fetchWorkspaces();
 
   const handleWorkspaceCreated = (workspace) => {
     setWorkspaces((prev) => (prev.some((ws) => ws.id === workspace.id) ? prev : [...prev, workspace]));
-    showView(workspace.slug, DEFAULT_TAB);
+    latestView.current(workspace.slug, DEFAULT_TAB);
     reconcileWorkspaceMutation();
   };
 
@@ -207,7 +209,7 @@ fetchWorkspaces();
   const handleWorkspaceRemoved = (workspaceId) => {
     setWorkspaces((prev) => prev.filter((ws) => ws.id !== workspaceId));
     setFallbackWorkspace((prev) => (prev?.id === workspaceId ? null : prev));
-    showView(null, DEFAULT_TAB, true);
+    latestView.current(null, DEFAULT_TAB, true);
     reconcileWorkspaceMutation();
   };
 
@@ -338,6 +340,7 @@ fetchWorkspaces();
 
             {activeTab === 'members' && activeWorkspace && (
               <MembersTab
+                key={activeWorkspace.id}
                 workspaceId={activeWorkspace.id}
                 currentUserId={user?.id}
                 isAdmin={isAdmin}
@@ -351,11 +354,11 @@ fetchWorkspaces();
             )}
 
             {activeTab === 'shared' && activeWorkspace && (
-              <SharedLinksTab workspaceId={activeWorkspace.id} isAdmin={isAdmin} />
+              <SharedLinksTab key={activeWorkspace.id} workspaceId={activeWorkspace.id} isAdmin={isAdmin} />
             )}
 
             {activeTab === 'usage' && <UsageTab />}
-            {activeTab === 'billing' && <BillingTab />}
+            {activeTab === 'billing' && <BillingTab checkout={checkout} />}
           </>
         )}
       </main>

@@ -5,11 +5,13 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import { clearRequestCache } from '../../utils/requestCache';
-import { clearAppStorage, readScoped } from '../../utils/storage';
+import { clearAppStorage, writeScoped } from '../../utils/storage';
 
 const mocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
   logout: vi.fn(),
+  created: vi.fn(),
+  checkout: vi.fn(),
   user: { id: 'user-1', email: 'dev@example.com', username: 'devuser' },
 }));
 
@@ -32,6 +34,9 @@ vi.mock('../../components/workspace/WorkspaceSwitcher', () => ({
         type="button"
       >
         Mock Create Workspace
+      </button>
+      <button onClick={() => mocks.created(onCreated)} type="button">
+        Start delayed creation
       </button>
       {activeWorkspace && (
         <button
@@ -73,7 +78,10 @@ vi.mock('../../components/workspace/UsageTab', () => ({
 }));
 
 vi.mock('../../components/workspace/BillingTab', () => ({
-  default: () => <div data-testid="billing-tab">Billing</div>,
+  default: ({ checkout }) => {
+    if (checkout) mocks.checkout(checkout);
+    return <div data-testid="billing-tab">Billing</div>;
+  },
 }));
 
 vi.mock('../../components/workspace/PendingInvitesBanner', () => ({
@@ -219,7 +227,7 @@ describe('Dashboard', () => {
     expect(disabledViz).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('keeps ?tab= in the URL, persists active tabs per user, and displays retention notices off the settings tab', async () => {
+  it('keeps ?tab= in the URL, and displays retention notices off the settings tab', async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, '', '/?tab=keys');
     mockEndpoints({
@@ -235,7 +243,7 @@ describe('Dashboard', () => {
 
     await user.click(screen.getByRole('button', { name: 'Members' }));
     expect(screen.getByTestId('members-tab')).toHaveTextContent('Members: ws-1');
-    expect(readScoped('dashboard-active-tab', 'user-1')).toBe('members');
+    expect(query().get('tab')).toBe('members');
 
     await user.click(screen.getByRole('button', { name: 'Usage' }));
     expect(screen.getByTestId('usage-tab')).toBeInTheDocument();
@@ -243,6 +251,60 @@ describe('Dashboard', () => {
     await user.click(screen.getByRole('button', { name: 'Billing' }));
     expect(screen.getByTestId('billing-tab')).toBeInTheDocument();
     expect(query().get('tab')).toBe('billing');
+  });
+
+  it('defaults to settings on a bare URL even with a previously stored tab', async () => {
+    writeScoped('dashboard-active-tab', 'user-1', 'billing');
+    mockEndpoints({ workspaces: [WORKSPACE_A] });
+    render(<App />);
+    await waitFor(() => expect(query().get('tab')).toBe('workspaces'));
+    expect(screen.getByTestId('settings-tab')).toHaveTextContent('Alpha');
+  });
+
+  it('consumes checkout once and keeps Billing in history', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/?tab=billing&checkout=demo&source=mail#plans');
+    mockEndpoints({ workspaces: [WORKSPACE_A] });
+    render(<App />);
+    await waitFor(() => expect(query().get('ws')).toBe('alpha'));
+    expect(mocks.checkout).toHaveBeenCalledWith('demo');
+    expect(query().has('checkout')).toBe(false);
+    expect(query().get('tab')).toBe('billing');
+    mocks.checkout.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Usage' }));
+    expect(query().has('checkout')).toBe(false);
+    window.history.back();
+    await screen.findByTestId('billing-tab');
+    expect(mocks.checkout).not.toHaveBeenCalled();
+    expect(query().get('source')).toBe('mail');
+    expect(window.location.hash).toBe('#plans');
+  });
+
+  it('uses the current history entry when a delayed creation completes', async () => {
+    window.history.replaceState(null, '', '/?source=new&tab=usage#new');
+    window.history.pushState(null, '', '/?source=old&tab=keys#old');
+    mockEndpoints({ workspaces: [WORKSPACE_A] });
+    render(<App />);
+    await screen.findByText('Alpha');
+    await userEvent.click(screen.getByRole('button', { name: 'Start delayed creation' }));
+    const complete = mocks.created.mock.lastCall[0];
+    window.history.back();
+    await screen.findByTestId('usage-tab');
+    act(() => complete(WORKSPACE_B));
+    await waitFor(() => expect(query().get('ws')).toBe('beta'));
+    expect(query().get('source')).toBe('new');
+    expect(window.location.hash).toBe('#new');
+  });
+
+  it.each(['members', 'shared'])('isolates %s state when history switches workspaces', async (tab) => {
+    window.history.replaceState(null, '', '/?ws=alpha&tab=' + tab);
+    window.history.pushState(null, '', '/?ws=beta&tab=' + tab);
+    mockEndpoints({ workspaces: [WORKSPACE_A, WORKSPACE_B] });
+    render(<App />);
+    const previous = await screen.findByTestId(tab + '-tab');
+    window.history.back();
+    await waitFor(() => expect(screen.getByTestId(tab + '-tab')).toHaveTextContent('ws-1'));
+    expect(previous).not.toBeInTheDocument();
   });
 
   it('restores workspace and tab together on Back and Forward without refetching', async () => {
@@ -471,7 +533,7 @@ describe('Dashboard', () => {
       return Promise.reject(new Error(`Unexpected URL: ${url}`));
     });
 
-    render(<App />);
+    const view = render(<App />);
     expect(await screen.findByTestId('invites-banner')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Mock Accept ws-1' }));
@@ -486,6 +548,12 @@ describe('Dashboard', () => {
     });
 
     expect(screen.getByRole('button', { name: 'Switch to Beta' })).toBeInTheDocument();
+
+    view.unmount();
+    window.history.replaceState(null, '', '/?ws=beta&tab=members');
+    mockEndpoints({ workspaces: [WORKSPACE_A, WORKSPACE_B] });
+    render(<App />);
+    expect(await screen.findByTestId('members-tab')).toHaveTextContent('Members: ws-2');
   });
 
   it('refreshes workspaces on create when initial load failed and keeps alert until refresh succeeds', async () => {

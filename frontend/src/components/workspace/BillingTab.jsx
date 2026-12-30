@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle, CreditCard, LifeBuoy, Rocket, Sparkles, Zap } from 'lucide-react';
 import { api, useAuth } from '../../context/AuthContext';
 import { cachedGet, invalidate } from '../../utils/requestCache';
@@ -20,7 +20,7 @@ const PLAN_ICONS = { free: Zap, pro: Sparkles, enterprise: Rocket };
 const formatLimit = (limit) =>
   limit === null || limit === undefined ? 'Unlimited' : limit.toLocaleString();
 
-const BillingTab = () => {
+const BillingTab = ({ checkout }) => {
   const { user, setUser } = useAuth();
   const [plans, setPlans] = useState([]);
   const [subscription, setSubscription] = useState(null);
@@ -94,17 +94,12 @@ const BillingTab = () => {
     [settle, toast]
   );
 
+  const handledCheckout = useRef(null);
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const returned = params.get('checkout');
-    if (!returned) return;
-    params.delete('checkout');
-    params.delete('tab');
-    const rest = params.toString();
-    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    confirmCheckout(returned);
-  }, [confirmCheckout]);
+    if (!checkout || handledCheckout.current === checkout) return;
+    handledCheckout.current = checkout;
+    confirmCheckout(checkout);
+  }, [checkout, confirmCheckout]);
 
   const openPortal = async () => {
     setOpeningPortal(true);
