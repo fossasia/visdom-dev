@@ -1,5 +1,6 @@
 /* Copyright 2017-present, The Visdom Authors */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, api } from '../context/AuthContext';
 import { Building2, CreditCard, Gauge, Key, LineChart, Link2, LogOut, User, Users } from 'lucide-react';
 import WorkspaceSwitcher from '../components/workspace/WorkspaceSwitcher';
@@ -15,7 +16,7 @@ import SuspendedBanner from '../components/workspace/SuspendedBanner';
 import ProfileModal from '../components/ProfileModal';
 import { readScoped, writeScoped } from '../utils/storage';
 import { cachedGet, invalidate } from '../utils/requestCache';
-import { pickActiveWorkspace, requestedWorkspaceSlug } from '../utils/activeWorkspace';
+import { pickActiveWorkspace, requestedWorkspaceSlug, WORKSPACE_QUERY_PARAM } from '../utils/activeWorkspace';
 import { parseApiError } from '../utils/helpers';
 import usePageTitle from '../hooks/usePageTitle';
 
@@ -38,7 +39,7 @@ const WORKSPACES_LOAD_ERROR = 'Failed to load workspaces.';
 const Dashboard = () => {
   const { user, logout } = useAuth();
   const [workspaces, setWorkspaces] = useState([]);
-  const [activeWorkspace, setActiveWorkspace] = useState(null);
+  const [fallbackWorkspace, setFallbackWorkspace] = useState(null);
   const [workspacesLoading, setWorkspacesLoading] = useState(true);
   const [workspacesError, setWorkspacesErrorState] = useState('');
   const [pendingInvites, setPendingInvites] = useState([]);
@@ -52,20 +53,44 @@ const Dashboard = () => {
     setWorkspacesErrorState(message);
   }, []);
   const [showProfileModal, setShowProfileModal] = useState(false);
-  const [activeTab, setActiveTab] = useState(() => {
-    const asked = new URLSearchParams(window.location.search).get('tab');
-    if (asked && TAB_IDS.has(asked)) return asked;
-    const stored = readScoped(ACTIVE_TAB_STORAGE_KEY, user?.id);
-    return stored && TAB_IDS.has(stored) ? stored : DEFAULT_TAB;
-  });
+  const location = useLocation();
+  const navigate = useNavigate();
+  const params = new URLSearchParams(location.search);
+  // Keep the existing session preference only for direct visits to the console root.
+  const tab = location.pathname === '/' && !location.search
+    ? readScoped(ACTIVE_TAB_STORAGE_KEY, user?.id)
+    : params.get('tab');
+  const activeTab = TAB_IDS.has(tab) ? tab : DEFAULT_TAB;
+  const requestedSlug = requestedWorkspaceSlug(params);
+  const requested = workspaces.find((ws) => ws.slug === requestedSlug);
+  const activeWorkspace = requested || fallbackWorkspace;
 
+  // Remember the last valid selection for history entries with a stale slug.
+  if (requested && requested.id !== fallbackWorkspace?.id) {
+    setFallbackWorkspace(requested);
+  }
+
+  const showView = useCallback((slug, tabId, replace = false) => {
+    const query = new URLSearchParams(location.search);
+    query.set('tab', tabId);
+    if (slug !== undefined) {
+      query.delete(WORKSPACE_QUERY_PARAM);
+      if (slug) query.set('ws', slug);
+      else query.delete('ws');
+    }
+    const search = '?' + query.toString();
+    if (search !== location.search) {
+      navigate({ search, hash: location.hash }, { replace, state: location.state });
+    }
+  }, [location, navigate]);
+
+  // Don't discard a deep link before the workspace list arrives or on a failed load.
+  const activeSlug = activeWorkspace?.slug;
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (!params.has('tab')) return;
-    params.delete('tab');
-    const rest = params.toString();
-    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
-  }, []);
+    if (!workspacesLoading && !workspacesError) {
+      showView(activeSlug ?? null, activeTab, true);
+    }
+  }, [activeSlug, activeTab, showView, workspacesLoading, workspacesError]);
 
   usePageTitle(activeWorkspace?.name || 'Dashboard');
 
@@ -114,9 +139,7 @@ const Dashboard = () => {
       workspacesLoadedRef.current = true;
       setWorkspaces(data);
       setWorkspacesError('');
-      setActiveWorkspace((prev) =>
-        pickActiveWorkspace(prev, data, requestedWorkspaceSlug(window.location.search))
-      );
+      setFallbackWorkspace((prev) => pickActiveWorkspace(prev, data, null) ?? data[0] ?? null);
     } catch (err) {
       if (reqId !== workspaceRequestIdRef.current) return;
       const message = err ? parseApiError(err, WORKSPACES_LOAD_ERROR) : '';
@@ -169,8 +192,7 @@ fetchWorkspaces();
 
   const handleWorkspaceCreated = (workspace) => {
     setWorkspaces((prev) => (prev.some((ws) => ws.id === workspace.id) ? prev : [...prev, workspace]));
-    setActiveWorkspace(workspace);
-    setActiveTab(DEFAULT_TAB);
+    showView(workspace.slug, DEFAULT_TAB);
     reconcileWorkspaceMutation();
   };
 
@@ -178,14 +200,14 @@ fetchWorkspaces();
     setWorkspaces((prev) =>
       prev.map((ws) => (ws.id === workspace.id ? workspace : ws))
     );
-    setActiveWorkspace((prev) => (prev?.id === workspace.id ? workspace : prev));
+    setFallbackWorkspace((prev) => (prev?.id === workspace.id ? workspace : prev));
     reconcileWorkspaceMutation();
   };
 
   const handleWorkspaceRemoved = (workspaceId) => {
     setWorkspaces((prev) => prev.filter((ws) => ws.id !== workspaceId));
-    setActiveWorkspace((prev) => (prev?.id === workspaceId ? null : prev));
-    setActiveTab(DEFAULT_TAB);
+    setFallbackWorkspace((prev) => (prev?.id === workspaceId ? null : prev));
+    showView(null, DEFAULT_TAB, true);
     reconcileWorkspaceMutation();
   };
 
@@ -204,7 +226,7 @@ fetchWorkspaces();
           <WorkspaceSwitcher
             workspaces={workspaces}
             activeWorkspace={activeWorkspace}
-            onSwitch={setActiveWorkspace}
+            onSwitch={(workspace) => showView(workspace.slug, activeTab)}
             onCreated={handleWorkspaceCreated}
             onWorkspaceUpdated={handleWorkspaceUpdated}
           />
@@ -217,7 +239,8 @@ fetchWorkspaces();
               <button
                 key={tab.id}
                 className={`gc-tab ${activeTab === tab.id ? 'active' : ''}`}
-                onClick={() => setActiveTab(tab.id)}
+                aria-current={activeTab === tab.id ? 'page' : undefined}
+                onClick={() => showView(activeSlug, tab.id)}
                 type="button"
               >
                 <Icon size={15} />

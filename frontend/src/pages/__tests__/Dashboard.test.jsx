@@ -3,7 +3,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import Dashboard from '../Dashboard';
+import App from '../../App';
 import { clearRequestCache } from '../../utils/requestCache';
 import { clearAppStorage, readScoped } from '../../utils/storage';
 
@@ -127,6 +127,8 @@ const mockEndpoints = ({ workspaces = [], invites = [], retention = null } = {})
   });
 };
 
+const query = () => new URLSearchParams(window.location.search);
+
 describe('Dashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -148,7 +150,7 @@ describe('Dashboard', () => {
       return Promise.reject(new Error(`Unexpected URL: ${url}`));
     });
 
-    render(<Dashboard />);
+    render(<App />);
 
     expect(screen.getByText('Loading workspaces...')).toBeInTheDocument();
     expect(screen.queryByText(/You don't have a workspace yet/i)).not.toBeInTheDocument();
@@ -164,29 +166,31 @@ describe('Dashboard', () => {
 
   it('surfaces workspace fetch errors with Retry instead of showing the empty-account message', async () => {
     const user = userEvent.setup();
+    window.history.replaceState(null, '', '/dashboard?ws=beta');
     let fail = true;
     mocks.apiGet.mockImplementation((url) => {
       if (url === '/workspaces') {
         if (fail) {
           return Promise.reject({ response: { data: { detail: 'Database temporarily unavailable.' } } });
         }
-        return Promise.resolve({ data: [WORKSPACE_A] });
+        return Promise.resolve({ data: [WORKSPACE_A, WORKSPACE_B] });
       }
       if (url === '/workspaces/invites/pending') return Promise.resolve({ data: [] });
       if (url.endsWith('/retention')) return Promise.resolve({ data: null });
       return Promise.reject(new Error(`Unexpected URL: ${url}`));
     });
 
-    render(<Dashboard />);
+    render(<App />);
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Database temporarily unavailable.');
     expect(screen.queryByText(/You don't have a workspace yet/i)).not.toBeInTheDocument();
 
+    expect(query().get('ws')).toBe('beta');
     fail = false;
     await user.click(screen.getByRole('button', { name: 'Retry' }));
 
-    expect(await screen.findByTestId('settings-tab')).toHaveTextContent('Settings: Alpha');
+    expect(await screen.findByTestId('settings-tab')).toHaveTextContent('Settings: Beta');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -196,10 +200,12 @@ describe('Dashboard', () => {
     window.history.replaceState(null, '', '/?workspace=beta');
     mockEndpoints({ workspaces: [suspended, WORKSPACE_B] });
 
-    render(<Dashboard />);
+    render(<App />);
 
     expect(await screen.findByTestId('settings-tab')).toHaveTextContent('Settings: Beta');
     expect(document.title).toBe('Beta · Visdom');
+    await waitFor(() => expect(query().get('ws')).toBe('beta'));
+    expect(query().has('workspace')).toBe(false);
 
     const vizLink = screen.getByRole('link', { name: 'Visualizations' });
     expect(vizLink).toHaveAttribute('href', '/vis/w/beta/');
@@ -213,7 +219,7 @@ describe('Dashboard', () => {
     expect(disabledViz).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('reads and clears ?tab=, persists active tabs per user, and displays retention notices off the settings tab', async () => {
+  it('keeps ?tab= in the URL, persists active tabs per user, and displays retention notices off the settings tab', async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, '', '/?tab=keys');
     mockEndpoints({
@@ -221,10 +227,10 @@ describe('Dashboard', () => {
       retention: { expiring: ['main'] },
     });
 
-    render(<Dashboard />);
+    render(<App />);
 
     expect(await screen.findByTestId('keys-tab')).toHaveTextContent('Keys: 1');
-    expect(window.location.search).toBe('');
+    expect(query().get('tab')).toBe('keys');
     expect(await screen.findByTestId('retention-banner')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Members' }));
@@ -236,6 +242,87 @@ describe('Dashboard', () => {
 
     await user.click(screen.getByRole('button', { name: 'Billing' }));
     expect(screen.getByTestId('billing-tab')).toBeInTheDocument();
+    expect(query().get('tab')).toBe('billing');
+  });
+
+  it('restores workspace and tab together on Back and Forward without refetching', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/dashboard?ws=beta&tab=members&source=mail#details');
+    mockEndpoints({ workspaces: [WORKSPACE_A, WORKSPACE_B] });
+    render(<App />);
+
+    expect(await screen.findByTestId('members-tab')).toHaveTextContent('Members: ws-2');
+    expect(screen.getByRole('button', { name: 'Members' })).toHaveAttribute('aria-current', 'page');
+    await user.click(screen.getByRole('button', { name: 'Switch to Alpha' }));
+    expect(query().get('ws')).toBe('alpha');
+    await user.click(screen.getByRole('button', { name: 'Shared Links' }));
+    expect(query().get('tab')).toBe('shared');
+    expect(query().get('source')).toBe('mail');
+    expect(window.location.hash).toBe('#details');
+    expect(window.location.pathname).toBe('/dashboard');
+
+    window.history.back();
+    expect(await screen.findByTestId('members-tab')).toHaveTextContent('Members: ws-1');
+    window.history.back();
+    await waitFor(() => expect(screen.getByTestId('members-tab')).toHaveTextContent('Members: ws-2'));
+    window.history.forward();
+    await waitFor(() => expect(screen.getByTestId('members-tab')).toHaveTextContent('Members: ws-1'));
+    window.history.forward();
+    expect(await screen.findByTestId('shared-tab')).toHaveTextContent('Shared: ws-1');
+    expect(mocks.apiGet.mock.calls.filter(([url]) => url === '/workspaces')).toHaveLength(1);
+  });
+
+  it('keeps the current workspace when Back reaches a stale link and preserves Forward', async () => {
+    window.history.replaceState(null, '', '/dashboard?ws=gone&tab=members');
+    window.history.pushState(null, '', '/dashboard?ws=beta&tab=keys');
+    mockEndpoints({ workspaces: [WORKSPACE_A, WORKSPACE_B] });
+    render(<App />);
+    await screen.findByText('Beta');
+
+    window.history.back();
+    expect(await screen.findByTestId('members-tab')).toHaveTextContent('Members: ws-2');
+    await waitFor(() => expect(query().get('ws')).toBe('beta'));
+    window.history.forward();
+    expect(await screen.findByTestId('keys-tab')).toHaveTextContent('Keys: 2');
+  });
+
+  it('restores a bookmarked view after remounting without stored preferences', async () => {
+    const user = userEvent.setup();
+    mockEndpoints({ workspaces: [WORKSPACE_A, WORKSPACE_B] });
+    const view = render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Switch to Beta' }));
+    await user.click(screen.getByRole('button', { name: 'Members' }));
+    view.unmount();
+    clearAppStorage();
+    render(<App />);
+    expect(await screen.findByTestId('members-tab')).toHaveTextContent('Members: ws-2');
+  });
+
+  it('corrects unknown values without adding history entries or duplicating the current tab', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/?ws=gone&tab=unknown');
+    const length = window.history.length;
+    mockEndpoints({ workspaces: [WORKSPACE_A] });
+    render(<App />);
+
+    expect(await screen.findByTestId('settings-tab')).toHaveTextContent('Settings: Alpha');
+    await waitFor(() => expect(query().get('ws')).toBe('alpha'));
+    expect(query().get('tab')).toBe('workspaces');
+    await user.click(screen.getByRole('button', { name: 'Workspaces' }));
+    expect(window.history.length).toBe(length);
+  });
+
+  it('replaces a stale workspace slug when a refresh removes the active workspace', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/dashboard?ws=beta&tab=members');
+    mockEndpoints({ workspaces: [WORKSPACE_B], invites: [{ workspace: WORKSPACE_A }] });
+    render(<App />);
+    expect(await screen.findByTestId('members-tab')).toHaveTextContent('Members: ws-2');
+
+    mockEndpoints({ workspaces: [WORKSPACE_A] });
+    await user.click(screen.getByRole('button', { name: 'Mock Accept ws-1' }));
+    await waitFor(() => expect(query().get('ws')).toBe('alpha'));
+    expect(screen.getByTestId('members-tab')).toHaveTextContent('Members: ws-1');
   });
 
   it('reloads workspaces when a pending invite is accepted and removes declined invites', async () => {
@@ -255,7 +342,7 @@ describe('Dashboard', () => {
       return Promise.reject(new Error(`Unexpected URL: ${url}`));
     });
 
-    render(<Dashboard />);
+    render(<App />);
 
     expect(await screen.findByTestId('invites-banner')).toBeInTheDocument();
 
@@ -275,7 +362,7 @@ describe('Dashboard', () => {
     const user = userEvent.setup();
     mockEndpoints({ workspaces: [WORKSPACE_A] });
 
-    render(<Dashboard />);
+    render(<App />);
 
     expect(await screen.findByTestId('settings-tab')).toHaveTextContent('Settings: Alpha');
 
@@ -286,6 +373,7 @@ describe('Dashboard', () => {
     expect(screen.getByTestId('settings-tab')).toHaveTextContent('Settings: New Lab');
 
     await user.click(screen.getByRole('button', { name: 'Mock Delete Active' }));
+    expect(query().has('ws')).toBe(false);
     expect(screen.getByText('Select a workspace from the sidebar to get started.')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /devuser/i }));
@@ -306,7 +394,7 @@ describe('Dashboard', () => {
       return Promise.reject(new Error(`Unexpected URL: ${url}`));
     });
 
-    render(<Dashboard />);
+    render(<App />);
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Failed to load workspaces.');
@@ -339,7 +427,7 @@ describe('Dashboard', () => {
       return Promise.reject(new Error(`Unexpected URL: ${url}`));
     });
 
-    render(<Dashboard />);
+    render(<App />);
     expect(await screen.findByTestId('invites-banner')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Mock Accept ws-1' }));
@@ -383,7 +471,7 @@ describe('Dashboard', () => {
       return Promise.reject(new Error(`Unexpected URL: ${url}`));
     });
 
-    render(<Dashboard />);
+    render(<App />);
     expect(await screen.findByTestId('invites-banner')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Mock Accept ws-1' }));
@@ -420,7 +508,7 @@ describe('Dashboard', () => {
       return Promise.reject(new Error(`Unexpected URL: ${url}`));
     });
 
-    render(<Dashboard />);
+    render(<App />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Initial outage');
 
     await user.click(screen.getByRole('button', { name: 'Mock Create Workspace' }));
@@ -470,7 +558,7 @@ describe('Dashboard', () => {
       return Promise.reject(new Error(`Unexpected URL: ${url}`));
     });
 
-    render(<Dashboard />);
+    render(<App />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Initial outage');
 
     await user.click(screen.getByRole('button', { name: 'Mock Create Workspace' }));

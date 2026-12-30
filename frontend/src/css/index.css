@@ -449,9 +449,19 @@ body {
   width: 100%;
 }
 
+.gc-tab:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gc-tab { transition: background-color 150ms, color 150ms; }
+}
+
 .gc-tab:hover { color: #ffffff; background: rgba(255, 255, 255, 0.08); }
 
 .gc-tab.active {
+  box-shadow: inset 3px 0 #ffffff;
   color: #ffffff;
   background: var(--vc-blue);
 }

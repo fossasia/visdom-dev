@@ -2,8 +2,11 @@
 
 export const WORKSPACE_QUERY_PARAM = 'workspace';
 
-export const requestedWorkspaceSlug = (search) =>
-  new URLSearchParams(search || '').get(WORKSPACE_QUERY_PARAM);
+export const requestedWorkspaceSlug = (search) => {
+  const params = new URLSearchParams(search);
+  // Older links from visualizations use ?workspace= instead of ?ws=.
+  return params.get('ws') ?? params.get(WORKSPACE_QUERY_PARAM);
+};
 
 export const pickActiveWorkspace = (previous, workspaces, requestedSlug) => {
   const list = workspaces || [];
