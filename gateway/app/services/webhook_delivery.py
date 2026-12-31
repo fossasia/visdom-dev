@@ -10,6 +10,7 @@ from sqlalchemy import or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import (
     WebhookDelivery,
     WebhookDeliveryAttempt,
@@ -33,7 +34,6 @@ SUPPORTED_EVENTS = {
 }
 
 MAX_ATTEMPTS = 5
-REQUEST_TIMEOUT_SECONDS = 10.0
 RETRY_BASE_SECONDS = 30
 MAX_RETRY_SECONDS = 3600
 MAX_RESPONSE_BODY_BYTES = 4096
@@ -240,7 +240,7 @@ async def _send(job: _Job, semaphore: asyncio.Semaphore, result: _Result) -> Non
 
     async with httpx.AsyncClient(
         transport=PinnedIPTransport(hostname, validated_ips),
-        timeout=httpx.Timeout(REQUEST_TIMEOUT_SECONDS),
+        timeout=httpx.Timeout(settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS),
         follow_redirects=False,
         trust_env=False,
     ) as client:
@@ -254,7 +254,7 @@ async def _attempt(job: _Job, semaphore: asyncio.Semaphore) -> _Result:
 
     try:
         # One deadline covering DNS, connect, TLS, request and response.
-        async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
+        async with asyncio.timeout(settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS):
             await _send(job, semaphore, result)
     except Exception as exc:
         result.error = (str(exc) or type(exc).__name__).replace("\x00", "")[:2000]

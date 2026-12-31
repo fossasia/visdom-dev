@@ -598,7 +598,7 @@ def test_deadline_covers_dns(monkeypatch, db_session, queued):
         await asyncio.sleep(5)
 
     monkeypatch.setattr(delivery_service, "async_resolve_webhook_url", stalled)
-    monkeypatch.setattr(delivery_service, "REQUEST_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(settings, "WEBHOOK_REQUEST_TIMEOUT_SECONDS", 0.05)
 
     run_mock_delivery(monkeypatch, db_session, lambda request: reply(200))
 
