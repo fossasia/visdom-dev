@@ -401,45 +401,31 @@ describe('BillingTab', () => {
       });
     });
 
-    it('handles checkout redirect URL parameter and confirms subscription', async () => {
-      delete window.location;
-      window.location = {
-        ...originalLocation,
-        search: '?checkout=sess_returned_999&tab=billing',
-        pathname: '/workspaces',
-      };
-      const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
-
-      try {
-        mocks.api.get.mockImplementation((url) => {
-          if (url === '/billing/plans') return Promise.resolve({ data: plans });
-          if (url === '/billing/subscription') return Promise.resolve({ data: subscription });
-          if (url === '/billing/checkout/sess_returned_999') {
-            return Promise.resolve({
-              data: {
-                status: 'complete',
-                subscription: {
-                  ...subscription,
-                  tier: 'pro',
-                  plan: { id: 'pro', name: 'Pro' },
-                  billing: { status: 'active', can_manage: true },
-                },
+    it('confirms a returned checkout once across renders', async () => {
+      mocks.api.get.mockImplementation((url) => {
+        if (url === '/billing/plans') return Promise.resolve({ data: plans });
+        if (url === '/billing/subscription') return Promise.resolve({ data: subscription });
+        if (url === '/billing/checkout/sess_returned_999') {
+          return Promise.resolve({
+            data: {
+              status: 'complete',
+              subscription: {
+                ...subscription,
+                tier: 'pro',
+                plan: { id: 'pro', name: 'Pro' },
+                billing: { status: 'active', can_manage: true },
               },
-            });
-          }
-          return Promise.reject(new Error(`Unhandled GET: ${url}`));
-        });
-
-        render(<BillingTab />);
-
-        expect(replaceStateSpy).toHaveBeenCalledWith(null, '', '/workspaces');
-        await waitFor(() => {
-          expect(mocks.toast.success).toHaveBeenCalledWith('You are now on Pro.');
-        });
-      } finally {
-        replaceStateSpy.mockRestore();
-        window.location = originalLocation;
-      }
+            },
+          });
+        }
+        return Promise.reject(new Error(`Unhandled GET: ${url}`));
+      });
+      const view = render(<BillingTab checkout="sess_returned_999" />);
+      view.rerender(<BillingTab checkout="sess_returned_999" />);
+      expect(mocks.api.get.mock.calls.filter(([url]) => url.startsWith('/billing/checkout/'))).toHaveLength(1);
+      await waitFor(() => {
+        expect(mocks.toast.success).toHaveBeenCalledWith('You are now on Pro.');
+      });
     });
   });
 });
