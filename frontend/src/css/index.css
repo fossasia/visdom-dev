@@ -252,7 +252,7 @@ body {
 .gc-sidebar[data-pinned="false"][data-dismissed="false"]:has(:focus-visible) {
   --visible: var(--panel-width);
   --labels: 1;
-  box-shadow: 4px 0 14px rgb(0 0 0 / 16%);
+  box-shadow: var(--vis-shadow-2, var(--vc-shadow));
 }
 
 @media (hover: hover) {
@@ -260,7 +260,7 @@ body {
     --visible: var(--panel-width);
     --labels: 1;
     --delay: 150ms;
-    box-shadow: 4px 0 14px rgb(0 0 0 / 16%);
+    box-shadow: var(--vis-shadow-2, var(--vc-shadow));
   }
 }
 
@@ -280,7 +280,7 @@ body {
   flex: 0 0 36px;
   height: 32px;
   border: 0;
-  border-radius: var(--vc-radius-sm);
+  border-radius: var(--vis-radius-1, var(--vc-radius-sm));
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -288,27 +288,32 @@ body {
 
 /* Swapping the icon under the pointer must not trigger a second entry. */
 .gc-sidebar-pin svg { pointer-events: none; }
-.gc-sidebar-pin:hover { background: rgb(255 255 255 / 14%); }
+.gc-sidebar-pin:hover { background: var(--vis-on-dark-active, color-mix(in srgb, currentColor 14%, transparent)); }
 
 .gc-sidebar :focus-visible {
-  outline: 2px solid var(--vc-text-on-navy);
+  outline: 2px solid var(--vis-text-on-accent, var(--vc-text-on-navy));
   outline-offset: -2px;
 }
 
 .gc-logo {
-  min-width: 0;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  gap: 8px;
   font-weight: 700;
   font-size: 17px;
   letter-spacing: -0.5px;
-  color: var(--vc-text-on-navy);
+  color: #ffffff;
   text-decoration: none;
+  padding: 0 6px;
 }
 
-.gc-logo img { border-radius: var(--vc-radius-sm); }
+.gc-sidebar-heading .gc-logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.gc-logo img { border-radius: var(--vis-radius-1, var(--vc-radius-sm)); }
 
 .gc-sidebar :is(.gc-logo, .gc-tab span, .gc-ws-trigger-label, .gc-ws-trigger svg:last-child, .gc-sidebar-footer span) {
   opacity: var(--labels);
@@ -544,7 +549,7 @@ body {
 }
 
 @media (max-width: 600px) {
-  .gc-shell { flex-wrap: wrap; }
+  .gc-shell:has(.gc-sidebar[data-pinned="true"]) { flex-wrap: wrap; }
   .gc-main { padding: 16px; }
   .gc-sidebar[data-pinned="true"] {
     --panel-width: 100%;

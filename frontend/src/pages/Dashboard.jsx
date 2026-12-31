@@ -1,7 +1,7 @@
 /* Copyright 2017-present, The Visdom Authors */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth, api } from '../context/AuthContext';
-import { Building2, CreditCard, Gauge, Key, LineChart, Link2, LogOut, Shield, User, Users } from 'lucide-react';
+import { CreditCard, Gauge, Key, Layers, LineChart, Link2, LogOut, Shield, User, Users } from 'lucide-react';
 import DashboardSidebar from '../components/DashboardSidebar';
 import WorkspaceSwitcher from '../components/workspace/WorkspaceSwitcher';
 import WorkspaceSettingsTab from '../components/workspace/WorkspaceSettingsTab';
@@ -21,7 +21,7 @@ import { parseApiError } from '../utils/helpers';
 import usePageTitle from '../hooks/usePageTitle';
 
 const TABS = [
-  { id: 'workspaces', label: 'Workspaces', icon: Building2 },
+  { id: 'workspaces', label: 'Workspaces', icon: Layers },
   { id: 'members', label: 'Members', icon: Users },
   { id: 'keys', label: 'Keys & API', icon: Key },
   { id: 'shared', label: 'Shared Links', icon: Link2 },
@@ -196,6 +196,7 @@ fetchWorkspaces();
   return (
     <div className="gc-shell">
       <DashboardSidebar>
+
         {!workspacesLoading && (
           <WorkspaceSwitcher
             workspaces={workspaces}
@@ -213,9 +214,9 @@ fetchWorkspaces();
               <button
                 key={tab.id}
                 className={`gc-tab ${activeTab === tab.id ? 'active' : ''}`}
-                aria-current={activeTab === tab.id ? 'page' : undefined}
                 onClick={() => setActiveTab(tab.id)}
                 type="button"
+                aria-current={activeTab === tab.id ? 'page' : undefined}
               >
                 <Icon size={15} />
                 <span>{tab.label}</span>

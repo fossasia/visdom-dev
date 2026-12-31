@@ -233,7 +233,7 @@
     flex: 0 0 36px;
     height: 32px;
     border: 0;
-    border-radius: var(--ap-radius-sm);
+    border-radius: var(--vis-radius-1, var(--ap-radius-sm));
     background: transparent;
     color: inherit;
     cursor: pointer;
@@ -245,12 +245,12 @@
     inset: -10px;
   }
 
-  .ap-sidebar-pin:hover { background: rgb(255 255 255 / 14%); }
+  .ap-sidebar-pin:hover { background: var(--vis-on-dark-active, color-mix(in srgb, currentColor 14%, transparent)); }
   .ap-sidebar-pin[aria-pressed="false"] .ap-direction { transform: translateX(30px) scaleX(-1); }
 
   .ap-sidebar-pin:focus-visible,
   .ap-nav-row:focus-visible {
-    outline: 2px solid var(--ap-surface);
+    outline: 2px solid var(--vis-text-on-accent, var(--ap-surface));
     outline-offset: -2px;
   }
 
@@ -267,7 +267,7 @@
     flex: none;
     align-self: stretch;
     background: var(--ap-side);
-    padding: 14px 8px 28px;
+    padding: 18px 12px 40px;
     position: sticky;
     top: var(--ap-chrome-height);
     z-index: 1025;
@@ -276,7 +276,7 @@
     overflow-x: hidden;
     overflow-y: auto;
     scrollbar-width: thin;
-    scrollbar-color: var(--ap-on-dark) transparent;
+    scrollbar-color: var(--vis-on-dark-track, var(--ap-on-dark)) transparent;
   }
 
   .ap-side :is(.ap-nav-label, .ap-nav-row span) {
@@ -288,12 +288,13 @@
   .ap-shell[data-pinned="false"] .ap-side {
     --reserved: 56px;
     --labels: 0;
+    padding-inline: 8px;
   }
 
   .ap-shell[data-pinned="false"]:not([data-dismissed]) .ap-side:has(:focus-visible) {
     --visible: var(--ap-side-width);
     --labels: 1;
-    box-shadow: 4px 0 14px rgb(0 0 0 / 16%);
+    box-shadow: var(--vis-shadow-2, var(--ap-shadow));
   }
 
   @media (hover: hover) {
@@ -302,7 +303,7 @@
       --visible: var(--ap-side-width);
       --labels: 1;
       --delay: 150ms;
-      box-shadow: 4px 0 14px rgb(0 0 0 / 16%);
+      box-shadow: var(--vis-shadow-2, var(--ap-shadow));
     }
   }
 
@@ -322,7 +323,7 @@
     left: 8px;
     width: 24px;
     border-top: 1px solid currentColor;
-    color: var(--ap-on-dark);
+    color: var(--vis-text-on-accent, var(--ap-on-dark));
     opacity: calc((1 - var(--labels)) * .5);
   }
 
@@ -372,7 +373,6 @@
     width: 16px;
     text-align: center;
     font-size: 13px;
-    opacity: .9;
     flex: none;
   }
 
@@ -531,6 +531,24 @@
   }
 
   @media (max-width: 992px) {
+    .ap-chrome {
+      height: auto;
+      min-height: var(--ap-chrome-height);
+      position: relative;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      gap: 8px;
+    }
+
+    .ap-chrome-end {
+      flex-wrap: wrap;
+      flex-shrink: 1;
+      gap: 6px;
+    }
+
+    .ap-chrome-end form { margin: 0; }
+    .ap-chip { padding: 0 9px; }
+
     .ap-shell:not([data-pinned="false"]) {
       flex-direction: column;
     }
@@ -540,14 +558,24 @@
       position: static;
       max-height: none;
       display: flex;
-      flex-wrap: wrap;
-      gap: 16px;
-      padding: 12px 16px;
+      overflow-x: auto;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px 10px;
     }
 
     .ap-shell:not([data-pinned="false"]) .ap-nav-group {
+      display: flex;
+      flex: none;
+      align-items: center;
+      gap: 4px;
       margin-bottom: 0;
     }
+
+    .ap-shell:not([data-pinned="false"]) .ap-nav-label { display: none; }
+    .ap-shell:not([data-pinned="false"]) .ap-nav-row { flex: none; white-space: nowrap; margin: 0; }
+    .ap-page-title { font-size: 24px; overflow-wrap: anywhere; }
+    .ap-page-header { margin-bottom: 18px; }
 
     .ap-main {
       width: 100%;
@@ -562,25 +590,9 @@
     .ap-context-name {
       display: none;
     }
-  }
 
-  @media (max-width: 760px) {
-    .ap-chrome {
-      position: static;
-      height: auto;
-      padding: 10px;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-
-    .ap-chrome-end, .ap-context {
-      max-width: 100%;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-
+    .ap-context { max-width: 100%; flex-wrap: wrap; }
     .ap-chrome-end { margin-left: 0; }
-    .ap-chip { padding: 0 10px; }
     .ap-side { top: 0; max-height: 100dvh; }
   }
 
