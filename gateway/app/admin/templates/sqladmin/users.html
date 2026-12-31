@@ -1,0 +1,56 @@
+{# Copyright 2017-present, The Visdom Authors. SPDX-License-Identifier: Apache-2.0 #}
+{% extends "sqladmin/layout.html" %}
+{% import "sqladmin/account_filters.html" as accounts %}
+
+{% block content_header %}
+<h1 class="ap-page-title">Users</h1>
+<div class="ap-page-subtitle">Dates are shown in UTC. Hover over a date for the exact time.</div>
+{% endblock %}
+
+{% block content %}
+{% include 'sqladmin/cleanup_styles.html' %}
+{{ accounts.assets() }}
+<div class="col-12">
+  <div id="users" class="card ap-account-card">
+    {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+    {{ accounts.filters_bar(filters, plans) }}
+    {% if pagination.rows %}
+    <div class="table-responsive">
+      <table class="table card-table table-vcenter text-nowrap" aria-label="Users">
+        <thead>
+          <tr>
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
+            {% for name in model_view._list_prop_names %}
+              {{ accounts.heading(filters, name, model_view._column_labels.get(name, name)) }}
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in pagination.rows %}
+          <tr>
+            <td>
+              {% if model_view.check_can_view_details(request, row) %}
+              <a href="{{ model_view._build_url_for('admin:details', request, row) }}"
+                 aria-label="View {{ row.email }}" title="View"><i class="fa-solid fa-eye me-1" aria-hidden="true"></i></a>
+              {% endif %}
+              {% if model_view.check_can_edit(request, row) %}
+              <a href="{{ model_view._build_url_for('admin:edit', request, row) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}"
+                 aria-label="Edit {{ row.email }}" title="Edit"><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i></a>
+              {% endif %}
+            </td>
+            {% for name in model_view._list_prop_names %}
+              {% set value, rendered = model_view.get_list_value(row, name, request) %}
+              <td>{{ rendered }}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {{ accounts.pages(filters, pagination, model_view.page_size_options) }}
+    {% else %}
+    <div class="card-body">No users match these filters.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

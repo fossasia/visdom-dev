@@ -116,6 +116,12 @@ Each link opens `/reset-password` on `FRONTEND_URL`, works once and expires afte
 
 The staff console at `/admin/` uses the dashboard sign-in when `ADMIN_ENABLED=True` and `ADMIN_SECRET` is set. Staff go to the page they requested or, by default, to the console. **Switch to user mode** and **Switch to admin dashboard** let them move between the two. Each staff sign-in is recorded in the audit trail. The console renews its session while open and before a save. If renewal fails, the form stays open for another attempt. Signing out of either place ends the shared session. Staff use dashboard password recovery when email is configured. Changing or resetting an active staff member’s password requires at least 12 characters, including while the console is disabled.
 
+**Users** and **Account trash** can filter by plan, join date and last sign-in. Choose **No plan** for accounts without an assigned plan or **Never signed in** for accounts with no sign-in history. Choose a column heading to sort, then choose it again to reverse the order. Dates use UTC calendar days. Hover over a recent date for the exact time.
+
+In **Account trash**, click a row to select it or Shift-click to select a range. **Select all shown** applies to the current page. **Select deletable** replaces the selection with the accounts on that page that can be deleted. Review the accounts and affected workspaces before confirming. Permanent deletion requires a separate permission and only applies to accounts already in the trash.
+
+If the list of affected workspaces changes after you open the page, that account stays in the trash for you to review again. Other eligible accounts in the same selection can still be deleted. If your session cannot be confirmed, the dialog keeps your selection and shows how to retry.
+
 For a new installation, have the first superadmin register a dashboard account and send its **Account ID** from their profile through a trusted channel. Confirm their identity and email before granting access. In the gateway container, run:
 
 ```sh
