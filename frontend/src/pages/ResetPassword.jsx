@@ -67,10 +67,13 @@ const ResetPassword = () => {
             required
             autoFocus
             autoComplete="new-password"
-            placeholder={`Minimum ${MIN_LENGTH} characters`}
+            aria-describedby="reset-password-hint"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
+          <p id="reset-password-hint" className="auth-hint">
+            At least {MIN_LENGTH} characters, or 12 for staff.
+          </p>
         </div>
         <div>
           <AuthLabel htmlFor="reset-confirm">Confirm Password</AuthLabel>
