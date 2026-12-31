@@ -59,11 +59,11 @@
   min-width: 240px;
   padding: 10px 14px;
   overflow: hidden;
-  border-radius: 4px;
-  color: #fff;
+  border-radius: var(--vis-radius-toast);
+  color: var(--vis-text-on-accent);
   font-size: 13px;
   line-height: 1.4;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--vis-shadow-toast);
   pointer-events: auto;
   animation: visdom-toast-enter 0.2s ease-out;
 }
@@ -83,7 +83,7 @@
 }
 
 .visdom-toast-close {
-  background: transparent;
+  background: var(--vis-clear);
   border: none;
   color: inherit;
   cursor: pointer;
@@ -104,7 +104,7 @@
   left: 0;
   height: 3px;
   width: 100%;
-  background: rgba(255, 255, 255, 0.7);
+  background: var(--vis-toast-progress);
   transform-origin: left;
   animation: visdom-toast-progress-shrink linear forwards;
 }
@@ -113,31 +113,31 @@
   min-width: 0;
   padding: 8px 20px;
   justify-content: center;
-  border-radius: 999px;
+  border-radius: var(--vis-radius-pill);
   font-weight: 500;
   text-align: center;
 }
 
 .visdom-toast-pill.visdom-toast-success {
-  background-color: #fff;
-  color: #2a2a2a;
-  border: 1px solid #e0e0e0;
+  background-color: var(--vis-bg-surface);
+  color: var(--vis-toast-pill-text);
+  border: 1px solid var(--vis-toast-pill-border);
 }
 
 .visdom-toast-info {
-  background-color: #337ab7;
+  background-color: var(--vis-toast-info);
 }
 
 .visdom-toast-success {
-  background-color: #5cb85c;
+  background-color: var(--vis-toast-success);
 }
 
 .visdom-toast-warning {
-  background-color: #f0ad4e;
+  background-color: var(--vis-toast-warning);
 }
 
 .visdom-toast-error {
-  background-color: #d9534f;
+  background-color: var(--vis-toast-error);
 }
 
 @keyframes visdom-toast-enter {
