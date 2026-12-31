@@ -7,17 +7,19 @@ import { runInNewContext } from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fireEvent } from '@testing-library/dom';
 
-const file = resolve(import.meta.dirname, '../../../../gateway/app/admin/templates/sqladmin/account_selection.html');
-const script = new DOMParser().parseFromString(readFileSync(file, 'utf8'), 'text/html').querySelector('script');
+const template = name => readFileSync(resolve(import.meta.dirname, '../../../../gateway/app/admin/templates/sqladmin', name), 'utf8');
+const parse = name => new DOMParser().parseFromString(template(name), 'text/html');
+const script = parse('account_selection.html').querySelector('script');
+const confirmation = parse('account_trash.html').querySelector('.ap-trash-review');
 
 afterEach(() => document.body.replaceChildren());
 
 function mount() {
   const rows = [
-    ['anna', 'data-delete data-restore data-workspaces="solo"'],
+    ['anna', 'data-delete data-review="first" data-restore data-workspaces="solo"'],
     ['staff', ''],
     ['ben', 'data-restore'],
-    ['cora', 'data-delete'],
+    ['cora', 'data-delete data-review="last"'],
   ];
   document.body.innerHTML = `
     <section class="ap-trash-list">
@@ -40,9 +42,7 @@ function mount() {
         </tbody></table>
       </div>
     </section>
-    <dialog class="ap-trash-review"><form>
-      <h2></h2><p></p><ul></ul><button type="button">Cancel</button><button type="submit"></button>
-    </form></dialog>`;
+    ${confirmation.outerHTML}`;
   const find = selector => document.querySelector(selector);
   const dialog = find('dialog');
   dialog.showModal = vi.fn();
@@ -91,8 +91,42 @@ it('reviews only eligible IDs and their workspaces, and keeps the review separat
   find('[data-pick=clear]').click();
   expect(checked()).toEqual([]);
   expect([...dialog.querySelectorAll('[name=row_ids]')].map(id => id.value)).toEqual(['anna', 'cora']);
+  expect(find('[name=review_anna]')).toHaveValue('first');
+  expect(find('[name=review_cora]')).toHaveValue('last');
+  expect(find('[name=review_ben]')).toBeNull();
   find('dialog button[type=button]').click();
   expect(dialog.close).toHaveBeenCalledOnce();
+});
+
+it('announces renewal failures in the open dialog and retries the same selection', async () => {
+  const { find, dialog } = mount();
+  find('[data-pick=delete]').click();
+  find('[data-action=delete]').click();
+  const form = find('dialog form');
+  form.requestSubmit = vi.fn();
+  const send = vi.fn().mockResolvedValue({ ok: false });
+  const tab = { location: new URL(form.action), fetch: send, apToast: vi.fn() };
+  const handlers = {};
+  const renewal = [...parse('layout.html').scripts].find(tag => tag.textContent.includes('const RENEW_EVERY'));
+  runInNewContext(renewal.textContent.replace('{{ staff_renew_interval_ms }}', '60000'), {
+    window: tab, document: { addEventListener: (type, callback) => { handlers[type] = callback; } },
+    URL, setInterval: vi.fn(),
+  });
+  const event = {
+    target: form, submitter: find('dialog [type=submit]'),
+    preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(),
+  };
+  const reviewed = [...new FormData(form)];
+  await handlers.submit(event);
+  expect(dialog.querySelector('[role=alert]')).toHaveTextContent('Could not confirm your session');
+  expect(tab.apToast).not.toHaveBeenCalled();
+  expect(dialog.close).not.toHaveBeenCalled();
+  expect(form.requestSubmit).not.toHaveBeenCalled();
+  send.mockResolvedValue({ ok: true });
+  await handlers.submit(event);
+  expect(dialog.querySelector('[role=alert]')).toBeEmptyDOMElement();
+  expect([...new FormData(form)]).toEqual(reviewed);
+  expect(form.requestSubmit).toHaveBeenCalledWith(event.submitter);
 });
 
 it('clears the selection on a filter change and waits for the updated results', () => {

@@ -37,6 +37,7 @@
   .ap-trash-review::backdrop { background: var(--vis-scrim); }
   .ap-trash-review ul { padding: 0; list-style: none; max-height: 36dvh; overflow: auto; }
   .ap-trash-review li { padding: 6px 0; border-top: 1px solid var(--vis-border); overflow-wrap: anywhere; }
+  .ap-trash-review [data-renewal-error]:not(:empty) { color: var(--vis-danger-text); margin-bottom: 12px; }
 </style>
 
 <div class="col-12">
@@ -103,7 +104,7 @@
             {% set delete = in_trash and may_delete and not account.blocked_by and not account.staff %}
             {% set move = not in_trash and may_trash and not account.staff %}
             <tr data-email="{{ account.email }}" data-username="{{ account.username }}"
-                {% if restore %}data-restore{% endif %}{% if delete %} data-delete{% endif %}{% if move %} data-trash{% endif %}
+                {% if restore %}data-restore{% endif %}{% if delete %} data-delete data-review="{{ account.review }}"{% endif %}{% if move %} data-trash{% endif %}
                 {% if in_trash and account.goes_with %}data-workspaces="{{ account.goes_with|join(', ') }}"{% endif %}>
               <td><input class="form-check-input m-0" type="checkbox" value="{{ account.id }}" autocomplete="off"
                 aria-label="Select {{ account.email }}" {% if not (restore or delete or move) %}disabled{% endif %}></td>
@@ -153,6 +154,7 @@
     <h2 class="ap-confirm-title" id="ap-review-title"></h2>
     <p class="ap-confirm-message" id="ap-review-note"></p>
     <ul></ul>
+    <div data-renewal-error role="alert" aria-atomic="true"></div>
     <div class="ap-confirm-actions">
       <button type="button" class="ap-confirm-btn" autofocus>Cancel</button>
       <button type="submit" class="ap-confirm-btn" name="intent"></button>

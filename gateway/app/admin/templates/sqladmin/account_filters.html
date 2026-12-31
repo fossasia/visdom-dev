@@ -12,10 +12,11 @@
   <label>Plan
     <select name="{{ filters.prefix }}plan">
       <option value="" {% if not filters.plan %}selected{% endif %}>All plans</option>
+      <option value="{{ filters.no_plan }}" {% if filters.plan == filters.no_plan %}selected{% endif %}>No plan</option>
       {% for plan in plans %}
       <option value="{{ plan }}" {% if filters.plan == plan %}selected{% endif %}>{{ plan }}</option>
       {% endfor %}
-      {% if filters.plan and filters.plan not in plans %}
+      {% if filters.plan and filters.plan != filters.no_plan and filters.plan not in plans %}
       <option value="{{ filters.plan }}" selected>{{ filters.plan }}</option>
       {% endif %}
     </select>

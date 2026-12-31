@@ -1580,9 +1580,25 @@ def test_using_a_key_after_its_notice_cancels_the_notice():
     assert janitor.is_due(key, now) is False
 
 
-def _trash_post(admin_client, intent, accounts, query=""):
+def _reviewed_accounts(admin_client):
+    """Use the review values from the page the staff member actually saw."""
+    import re
+
+    page = admin_client.get("/admin/account-trash").text
+    reviews = {}
+    for row in page.split("</tr>"):
+        review = re.search(r'data-review="([^"]+)"', row)
+        if review:
+            key = re.search(r'type="checkbox" value="([^"]+)"', row).group(1)
+            reviews[f"review_{key}"] = review.group(1)
+    return reviews
+
+
+def _trash_post(admin_client, intent, accounts, query="", reviewed=None):
     """Submit the selected accounts through the staff trash form."""
     form = {"intent": intent, "row_ids": [str(a.id) for a in accounts]}
+    if intent == "delete":
+        form.update(_reviewed_accounts(admin_client) if reviewed is None else reviewed)
     return admin_client.post(f"/admin/account-trash{query}", data=form, follow_redirects=False)
 
 
@@ -1689,6 +1705,24 @@ def test_user_filters_respect_viewer_access_and_literal_search(admin_client):
     assert "oneXtwo@example.org" not in page.text
     assert "/admin/user/edit/" not in page.text
     assert admin_client.get("/admin/account-trash").status_code == 403
+
+
+@pytest.mark.parametrize("trash", [False, True])
+def test_filter_accounts_without_a_plan(admin_client, trash):
+    db = admin_client.staff_db
+    missing = _account(db, "missing@example.org")
+    named = _account(db, "named@example.org")
+    missing.tier = None
+    named.tier = "none"
+    db.commit()
+    if trash:
+        _trash_post(admin_client, "trash", [missing, named])
+    for url, key in [("/admin/user/list", "plan"), ("/admin/account-trash", "trash_plan" if trash else "plan")]:
+        page = admin_client.get(url, params={key: "_none"}).text
+        assert 'value="_none" selected>No plan</option>' in page
+        assert "missing@example.org" in page and "named@example.org" not in page
+        named_only = admin_client.get(url, params={key: "none"}).text
+        assert "named@example.org" in named_only and "missing@example.org" not in named_only
 
 
 def test_account_trash_filters_are_independent_and_survive_post(admin_client):
@@ -1818,6 +1852,89 @@ def test_an_account_can_only_be_deleted_from_the_trash(admin_client):
     assert "notice_kind=error" in done.headers["location"]
     db.expire_all()
     assert db.get(User, user.id) is not None
+
+
+@pytest.mark.parametrize("change", ["added", "removed", "renamed", "missing review"])
+def test_delete_requires_the_reviewed_workspace_impact(admin_client, monkeypatch, change):
+    from app import account_deletion
+    from app.models import AdminAction
+
+    db = admin_client.staff_db
+    user = _account(db, "reviewed@example.org")
+    workspace = _workspace(db, "sample")
+    membership = Membership(user_id=user.id, workspace_id=workspace.id, role="member", status="active")
+    if change != "added":
+        db.add(membership)
+    db.commit()
+    _trash_post(admin_client, "trash", [user])
+    reviewed = _reviewed_accounts(admin_client)
+    if change == "added":
+        db.add(membership)
+    elif change == "removed":
+        db.delete(membership)
+    elif change == "renamed":
+        workspace.slug = "new-name"
+    else:
+        reviewed.clear()
+    db.commit()
+
+    calls = []
+    monkeypatch.setattr(account_deletion.payments, "end_now", lambda *_: calls.append("billing"))
+    monkeypatch.setattr(account_deletion, "drop_workspace", lambda wid: calls.append(wid) or {"bytes": 0})
+    done = _trash_post(admin_client, "delete", [user], reviewed=reviewed)
+    assert "notice_kind=error" in done.headers["location"]
+    assert "review+again" in done.headers["location"]
+    assert calls == []
+    db.expire_all()
+    assert user.trashed_at and user.plot_removal_started_at is None
+    assert db.query(AdminAction).filter_by(row_id=str(user.id), action="delete").count() == 0
+    assert "notice_kind=success" in _trash_post(admin_client, "delete", [user]).headers["location"]
+
+
+def test_bulk_removal_keeps_a_workspace_that_becomes_personal(admin_client, monkeypatch):
+    from app import account_deletion
+
+    db = admin_client.staff_db
+    first = _account(db, "first@example.org")
+    second = _account(db, "second@example.org")
+    workspace = _workspace(db, "shared")
+    for user in [first, second]:
+        db.add(Membership(user_id=user.id, workspace_id=workspace.id, role="member", status="active"))
+    db.commit()
+    first_id, second_id, workspace_id = first.id, second.id, workspace.id
+    _trash_post(admin_client, "trash", [first, second])
+    monkeypatch.setattr(account_deletion, "drop_workspace", lambda _: pytest.fail("unreviewed removal"))
+    result = _trash_post(admin_client, "delete", [first, second])
+    assert "notice_kind=info" in result.headers["location"]
+    assert "review+again" in result.headers["location"]
+    db.expire_all()
+    assert db.get(User, first_id) is None
+    assert db.get(User, second_id).trashed_at is not None
+    assert db.get(Workspace, workspace_id) is not None
+
+
+def test_removal_rechecks_impact_after_relocking(admin_client, monkeypatch):
+    from app import account_deletion
+
+    db = admin_client.staff_db
+    user = _account(db, "recheck@example.org")
+    workspace = _workspace(db, "original")
+    db.add(Membership(user_id=user.id, workspace_id=workspace.id, role="admin", status="active"))
+    db.commit()
+    _trash_post(admin_client, "trash", [user])
+    commit = account_deletion._commit_removal_state
+
+    def change_after_commit(session, account):
+        commit(session, account)
+        workspace.slug = "changed"
+        db.commit()
+
+    monkeypatch.setattr(account_deletion, "_commit_removal_state", change_after_commit)
+    monkeypatch.setattr(account_deletion, "drop_workspace", lambda _: pytest.fail("unreviewed removal"))
+    result = _trash_post(admin_client, "delete", [user])
+    assert "review+again" in result.headers["location"]
+    db.expire_all()
+    assert user.plot_removal_started_at and workspace.slug == "changed"
 
 
 def test_deleting_from_the_trash_removes_the_account_and_is_recorded(admin_client, monkeypatch):

@@ -269,6 +269,7 @@ class UserAdmin(ChangeableView, model=User):
         User.last_login_at: lambda row, _: account_date(row.last_login_at, utcnow().date(), "Never"),
     }
     column_formatters = {
+        User.tier: lambda row, _: row.tier or "No plan",
         User.created_at: lambda row, _, request: account_date(row.created_at, request.state.accounts.today),
         User.last_login_at: lambda row, _, request: account_date(
             row.last_login_at, request.state.accounts.today, "Never"
@@ -1495,7 +1496,7 @@ class AccountTrashView(BaseView):
                         "id": str(user.id),
                         "email": user.email,
                         "username": user.username,
-                        "plan": user.tier or "none",
+                        "plan": user.tier or "No plan",
                         "joined": account_date(user.created_at, filters.today),
                         "last_seen": account_date(user.last_login_at, filters.today, "Never"),
                         "staff": user.id in staff_ids,
@@ -1509,6 +1510,7 @@ class AccountTrashView(BaseView):
                             deletion_pending=user.deletion_requested_at is not None,
                             deletion_due=account_deletion.final(user, user.trashed_at),
                             goes_with=[ws.slug for ws in state["leaving_with"]],
+                            review=account_deletion.removal_review(user, state["leaving_with"]),
                             blocked_by=[ws.slug for ws, _ in state["blockers"]],
                         )
                     items.append(item)
@@ -1533,7 +1535,7 @@ class AccountTrashView(BaseView):
         if intent == "delete":
             if not permissions.has(request, permissions.DELETE_ACCOUNTS):
                 return "error", "You have not been given permission to delete accounts for good."
-            return self._delete(request, picked)
+            return self._delete(request, picked, form)
         return "error", "Nothing was changed."
 
     @staticmethod
@@ -1595,7 +1597,7 @@ class AccountTrashView(BaseView):
             return "info", "None of those accounts was in the trash."
         return "success", f"Restored {self._counted(len(back))}."
 
-    def _delete(self, request: Request, picked):
+    def _delete(self, request: Request, picked, form):
         """Remove accounts that are already in the trash, one at a time.
 
         One account being refused does not stop the rest, and the message names
@@ -1613,10 +1615,14 @@ class AccountTrashView(BaseView):
                 email = user.email
                 try:
                     result = account_deletion.remove(
-                        db, user, "deleted from the trash by staff", staff_id, staff_email
+                        db, user, "deleted from the trash by staff", staff_id, staff_email,
+                        reviewed=str(form.get(f"review_{user_id}", "")),
                     )
                     if result is not None:
                         gone += 1
+                except account_deletion.ReviewChanged:
+                    db.rollback()
+                    stayed.append(f"{email}: the deletion review is missing or out of date, please review again")
                 except account_deletion.ActiveStaff:
                     db.rollback()
                     stayed.append(f"{email} still has staff access")

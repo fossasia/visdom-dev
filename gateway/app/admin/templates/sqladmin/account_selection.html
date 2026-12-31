@@ -27,6 +27,7 @@
       };
       dialog.querySelector("h2").textContent = title[intent];
       dialog.querySelector("p").textContent = descriptions[intent];
+      dialog.querySelector("[data-renewal-error]").textContent = "";
       submit.value = intent;
       submit.textContent = button.textContent;
       submit.classList.toggle("is-danger", intent !== "restore");
@@ -43,6 +44,13 @@
         id.name = "row_ids";
         id.value = row.querySelector("input").value;
         item.append(id);
+        if (intent === "delete") {
+          const impact = document.createElement("input");
+          impact.type = "hidden";
+          impact.name = "review_" + id.value;
+          impact.value = row.dataset.review;
+          item.append(impact);
+        }
         return item;
       }));
       dialog.showModal();

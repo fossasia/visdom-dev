@@ -70,6 +70,7 @@ class AccountFilters:
     """The two lists on Account trash keep separate query parameters."""
 
     date_options = DATE_OPTIONS
+    no_plan = "_none"  # Plan IDs cannot contain underscores.
 
     def __init__(self, params, section, today):
         self.section = section
@@ -114,7 +115,9 @@ class AccountFilters:
         return "?" + urlencode(self.keep) + "#" + self.section
 
     def apply(self, stmt):
-        if self.plan:
+        if self.plan == self.no_plan:
+            stmt = stmt.filter(User.tier.is_(None))
+        elif self.plan:
             stmt = stmt.filter(User.tier == self.plan)
         stmt = _by_date(stmt, User.created_at, self.joined, self.today)
         return _by_date(stmt, User.last_login_at, self.last_login, self.today)

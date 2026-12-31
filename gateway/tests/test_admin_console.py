@@ -748,7 +748,11 @@ def test_permanent_deletion_keeps_an_older_account_with_active_staff_access(admi
             return account_deletion.erase(db, user_id) is not None
         response = admin_client.post(
             "/admin/account-trash",
-            data={"intent": "delete", "row_ids": str(user_id)},
+            data={
+                "intent": "delete",
+                "row_ids": str(user_id),
+                f"review_{user_id}": account_deletion.removal_review(user, []),
+            },
             headers={"origin": str(admin_client.base_url).rstrip("/")},
             follow_redirects=False,
         )
