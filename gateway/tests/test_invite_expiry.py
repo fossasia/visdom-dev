@@ -568,3 +568,50 @@ def test_an_unrelated_database_error_while_accepting_is_not_reported_as_expired(
             headers=invitee["headers"],
         )
 
+
+def test_expired_pending_invites_are_hidden_before_the_sweep(client, db_session, make_user, make_workspace, expiry):
+    owner = make_user()
+    invitee = make_user()
+    expired_ws = make_workspace(owner)
+    fresh_ws = make_workspace(owner)
+
+    _invite(client, owner, expired_ws, invitee["email"])
+    _age(db_session, 31)
+    assert client.get("/api/v1/workspaces/invites/pending", headers=invitee["headers"]).json() == []
+
+    _invite(client, owner, fresh_ws, invitee["email"])
+    pending = client.get("/api/v1/workspaces/invites/pending", headers=invitee["headers"])
+    assert pending.status_code == 200
+    assert [row["workspace"]["id"] for row in pending.json()] == [fresh_ws["id"]]
+
+
+def test_pending_invites_keep_unexpired_legacy_and_expiry_disabled_rows(
+    client, db_session, make_user, make_workspace, monkeypatch
+):
+    monkeypatch.setattr(invites.settings, "INVITE_EXPIRY_DAYS", 30)
+    owner = make_user()
+    invitee = make_user()
+    recent_ws = make_workspace(owner)
+    legacy_ws = make_workspace(owner)
+
+    _invite(client, owner, recent_ws, invitee["email"])
+    _age(db_session, 29)
+    _invite(client, owner, legacy_ws, invitee["email"])
+    legacy_row = (
+        db_session.query(Membership)
+        .filter(Membership.workspace_id == uuid.UUID(legacy_ws["id"]), Membership.user_id == uuid.UUID(invitee["id"]))
+        .one()
+    )
+    legacy_row.invited_at = None
+    db_session.commit()
+
+    pending = client.get("/api/v1/workspaces/invites/pending", headers=invitee["headers"])
+    assert pending.status_code == 200
+    assert {row["workspace"]["id"] for row in pending.json()} == {recent_ws["id"], legacy_ws["id"]}
+
+    monkeypatch.setattr(invites.settings, "INVITE_EXPIRY_DAYS", 0)
+    _age(db_session, 365)
+    all_pending = client.get("/api/v1/workspaces/invites/pending", headers=invitee["headers"])
+    assert all_pending.status_code == 200
+    assert {row["workspace"]["id"] for row in all_pending.json()} == {recent_ws["id"], legacy_ws["id"]}
+

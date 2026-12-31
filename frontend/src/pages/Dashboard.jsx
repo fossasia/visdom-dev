@@ -1,5 +1,5 @@
 /* Copyright 2017-present, The Visdom Authors */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth, api } from '../context/AuthContext';
 import { Building2, CreditCard, Gauge, Key, LineChart, Link2, LogOut, User, Users } from 'lucide-react';
 import WorkspaceSwitcher from '../components/workspace/WorkspaceSwitcher';
@@ -16,6 +16,7 @@ import ProfileModal from '../components/ProfileModal';
 import { readScoped, writeScoped } from '../utils/storage';
 import { cachedGet, invalidate } from '../utils/requestCache';
 import { pickActiveWorkspace, requestedWorkspaceSlug } from '../utils/activeWorkspace';
+import { parseApiError } from '../utils/helpers';
 import usePageTitle from '../hooks/usePageTitle';
 
 const TABS = [
@@ -31,13 +32,25 @@ const WORKSPACE_SCOPED_TABS = new Set(['workspaces', 'members', 'shared']);
 const TAB_IDS = new Set(TABS.map((tab) => tab.id));
 const ACTIVE_TAB_STORAGE_KEY = 'dashboard-active-tab';
 const DEFAULT_TAB = 'workspaces';
+const WORKSPACES_FETCH_TIMEOUT_MS = 10000;
+const WORKSPACES_LOAD_ERROR = 'Failed to load workspaces.';
 
 const Dashboard = () => {
   const { user, logout } = useAuth();
   const [workspaces, setWorkspaces] = useState([]);
   const [activeWorkspace, setActiveWorkspace] = useState(null);
   const [workspacesLoading, setWorkspacesLoading] = useState(true);
+  const [workspacesError, setWorkspacesErrorState] = useState('');
   const [pendingInvites, setPendingInvites] = useState([]);
+  const workspaceRequestIdRef = useRef(0);
+  const workspacesLoadedRef = useRef(false);
+  const workspacesErrorRef = useRef('');
+  const workspacesInFlightRef = useRef(false);
+
+  const setWorkspacesError = useCallback((message) => {
+    workspacesErrorRef.current = message;
+    setWorkspacesErrorState(message);
+  }, []);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [activeTab, setActiveTab] = useState(() => {
     const asked = new URLSearchParams(window.location.search).get('tab');
@@ -84,20 +97,37 @@ const Dashboard = () => {
     writeScoped(ACTIVE_TAB_STORAGE_KEY, user?.id, activeTab);
   }, [activeTab, user?.id]);
 
-  const fetchWorkspaces = useCallback(async (force = false) => {
+  const fetchWorkspaces = useCallback(async (force = false, { preserveError = false } = {}) => {
+    const reqId = ++workspaceRequestIdRef.current;
+    workspacesInFlightRef.current = true;
     setWorkspacesLoading(true);
+    if (!preserveError) {
+      setWorkspacesError('');
+    }
     try {
-      const data = await cachedGet('/workspaces', () => api.get('/workspaces').then((res) => res.data), { force });
+      const data = await cachedGet(
+        '/workspaces',
+        () => api.get('/workspaces', { timeout: WORKSPACES_FETCH_TIMEOUT_MS }).then((res) => res.data),
+        { force }
+      );
+      if (reqId !== workspaceRequestIdRef.current) return;
+      workspacesLoadedRef.current = true;
       setWorkspaces(data);
+      setWorkspacesError('');
       setActiveWorkspace((prev) =>
         pickActiveWorkspace(prev, data, requestedWorkspaceSlug(window.location.search))
       );
     } catch (err) {
-      console.error(err);
+      if (reqId !== workspaceRequestIdRef.current) return;
+      const message = err ? parseApiError(err, WORKSPACES_LOAD_ERROR) : '';
+      setWorkspacesError(message || WORKSPACES_LOAD_ERROR);
     } finally {
-      setWorkspacesLoading(false);
+      if (reqId === workspaceRequestIdRef.current) {
+        workspacesInFlightRef.current = false;
+        setWorkspacesLoading(false);
+      }
     }
-  }, []);
+  }, [setWorkspacesError]);
 
   const fetchPendingInvites = useCallback(async () => {
     const key = '/workspaces/invites/pending';
@@ -126,26 +156,37 @@ fetchWorkspaces();
     invalidate('/workspaces/invites/pending');
   };
 
-  const handleWorkspaceCreated = (workspace) => {
+  const reconcileWorkspaceMutation = () => {
+    const wasInFlight = workspacesInFlightRef.current;
     invalidate('/workspaces');
-    setWorkspaces((prev) => [...prev, workspace]);
+    workspaceRequestIdRef.current += 1;
+    workspacesInFlightRef.current = false;
+    setWorkspacesLoading(false);
+    if (wasInFlight || !workspacesLoadedRef.current || workspacesErrorRef.current) {
+      fetchWorkspaces(true, { preserveError: true });
+    }
+  };
+
+  const handleWorkspaceCreated = (workspace) => {
+    setWorkspaces((prev) => (prev.some((ws) => ws.id === workspace.id) ? prev : [...prev, workspace]));
     setActiveWorkspace(workspace);
     setActiveTab(DEFAULT_TAB);
+    reconcileWorkspaceMutation();
   };
 
   const handleWorkspaceUpdated = (workspace) => {
-    invalidate('/workspaces');
     setWorkspaces((prev) =>
       prev.map((ws) => (ws.id === workspace.id ? workspace : ws))
     );
     setActiveWorkspace((prev) => (prev?.id === workspace.id ? workspace : prev));
+    reconcileWorkspaceMutation();
   };
 
   const handleWorkspaceRemoved = (workspaceId) => {
-    invalidate('/workspaces');
     setWorkspaces((prev) => prev.filter((ws) => ws.id !== workspaceId));
     setActiveWorkspace((prev) => (prev?.id === workspaceId ? null : prev));
     setActiveTab(DEFAULT_TAB);
+    reconcileWorkspaceMutation();
   };
 
   const needsWorkspace = WORKSPACE_SCOPED_TABS.has(activeTab) && !activeWorkspace;
@@ -236,14 +277,29 @@ fetchWorkspaces();
         <SuspendedBanner workspace={activeWorkspace} />
         {activeTab !== 'workspaces' && <RetentionBanner workspace={activeWorkspace} notice={retention} />}
 
+        {workspacesError && (
+          <div className="gc-form-error gc-flex-row-center" role="alert">
+            <span>{workspacesError}</span>
+            <button className="gc-btn" onClick={() => fetchWorkspaces(true)} type="button">
+              Retry
+            </button>
+          </div>
+        )}
+
         {needsWorkspace ? (
-          <section className="gc-panel">
-            <div className="gc-empty">
-              {workspaces.length === 0
-                ? 'You don\'t have a workspace yet. Use "Add Workspace" in the sidebar to create your first one.'
-                : 'Select a workspace from the sidebar to get started.'}
-            </div>
-          </section>
+          workspacesLoading ? (
+            <section className="gc-panel">
+              <div className="gc-empty">Loading workspaces...</div>
+            </section>
+          ) : workspacesError ? null : (
+            <section className="gc-panel">
+              <div className="gc-empty">
+                {workspaces.length === 0
+                  ? 'You don\'t have a workspace yet. Use "Select workspace" in the sidebar to create your first one.'
+                  : 'Select a workspace from the sidebar to get started.'}
+              </div>
+            </section>
+          )
         ) : (
           <>
             {activeTab === 'workspaces' && activeWorkspace && (

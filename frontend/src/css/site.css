@@ -112,7 +112,6 @@
 .site-layout .auth-panel .visdom-logo { color: var(--pub-blue); }
 .site-layout .pw-field-input { padding-right: 52px; }
 .site-layout .pw-field-toggle { width: 44px; }
-.auth-title { margin: 0; color: var(--pub-ink); font-size: clamp(19px, 2vw, 24px); line-height: 1.2; }
 
 .site-layout .gc-legal-wrapper {
   min-height: calc(100svh - 60px);

@@ -23,9 +23,9 @@ function PublicLink({ to, ...props }) {
   return <Link {...props} to={legal ? to + search : to} state={legal ? state : undefined} />;
 }
 
-function Navigation({ onNavigate }) {
+function Navigation() {
   return (
-    <nav aria-label="Main navigation" className="site-links" onClick={onNavigate}>
+    <nav aria-label="Main navigation" className="site-links">
       <a href={quickstart}>Quickstart</a>
       <a href={github}>GitHub</a>
       <AccountLinks className="site-primary">
@@ -41,12 +41,35 @@ function SiteHeader({ sticky }) {
   const trigger = useRef(null);
 
   useEffect(() => {
+    const panel = menu.current;
     const desktop = window.matchMedia?.('(min-width: 768px)');
     const closeOnResize = () => {
-      if (desktop.matches && menu.current?.open) menu.current.close();
+      if (desktop.matches && panel.open) panel.close();
+    };
+    const closeOnClick = event => {
+      if (event.target === panel || event.target.closest('a[href]')) panel.close();
+    };
+    const keepFocusInside = event => {
+      if (event.key !== 'Tab') return;
+      const links = panel.querySelectorAll('button, a');
+      const first = links[0];
+      const last = links[links.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     desktop?.addEventListener('change', closeOnResize);
-    return () => desktop?.removeEventListener('change', closeOnResize);
+    panel.addEventListener('click', closeOnClick);
+    panel.addEventListener('keydown', keepFocusInside);
+    return () => {
+      desktop?.removeEventListener('change', closeOnResize);
+      panel.removeEventListener('click', closeOnClick);
+      panel.removeEventListener('keydown', keepFocusInside);
+    };
   }, []);
 
   return (
@@ -61,26 +84,12 @@ function SiteHeader({ sticky }) {
       </button>
       <dialog id="site-menu-panel" ref={menu} aria-label="Site menu" onClose={() => {
         if (document.activeElement === document.body || menu.current?.contains(document.activeElement)) trigger.current?.focus();
-      }}
-        onClick={event => { if (event.target === menu.current) menu.current.close(); }}
-        onKeyDown={event => {
-          if (event.key !== 'Tab') return;
-          const links = menu.current.querySelectorAll('button, a');
-          const first = links[0];
-          const last = links[links.length - 1];
-          if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first.focus();
-          }
-        }}>
+      }}>
         <div className="site-menu-inner">
           <button className="site-menu" onClick={() => menu.current.close()}>
             <X size={20} aria-hidden="true" /> Close menu
           </button>
-          <Navigation onNavigate={() => menu.current.close()} />
+          <Navigation />
         </div>
       </dialog>
     </header>

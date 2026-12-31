@@ -118,11 +118,11 @@ function Client() {
   const copy = async () => setResult(await copyToClipboard(EXAMPLE) ? 'Copied' : 'Select the Python code to copy it.');
   return (
     <div className="st-client">
-      <pre className="st-code" tabIndex="0" aria-label="Install the client"><code>{CLIENT_INSTALL}</code></pre>
+      <pre className="st-code" aria-label="Install the client"><code>{CLIENT_INSTALL}</code></pre>
       <div className="st-demo-toolbar">
         <span>Python</span><span role="status">{result}</span><button type="button" onClick={copy}>Copy</button>
       </div>
-      <pre className="st-code" tabIndex="0" aria-label="Python plotting example"><code>{EXAMPLE}</code></pre>
+      <pre className="st-code" aria-label="Python plotting example"><code>{EXAMPLE}</code></pre>
     </div>
   );
 }

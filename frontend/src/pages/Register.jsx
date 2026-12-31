@@ -191,9 +191,9 @@ fetchSuggestion();
             <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
               <button
                 type="button"
-                aria-pressed={usernameMode === 'auto'}
                 onClick={() => setUsernameMode('auto')}
                 className="visdom-btn"
+                aria-pressed={usernameMode === 'auto'}
                 style={{
                   flex: 1,
                   backgroundColor: usernameMode === 'auto' ? 'var(--vis-brand)' : undefined,
@@ -205,9 +205,9 @@ fetchSuggestion();
               </button>
               <button
                 type="button"
-                aria-pressed={usernameMode === 'custom'}
                 onClick={() => setUsernameMode('custom')}
                 className="visdom-btn"
+                aria-pressed={usernameMode === 'custom'}
                 style={{
                   flex: 1,
                   backgroundColor: usernameMode === 'custom' ? 'var(--vis-brand)' : undefined,
@@ -228,7 +228,7 @@ fetchSuggestion();
                     flex: 1,
                     display: 'flex',
                     alignItems: 'center',
-                    fontFamily: 'inherit',
+                    fontFamily: 'var(--vis-font-ui)',
                     color: 'var(--vis-text)',
                     background: 'var(--vis-bg-subtle)',
                   }}
@@ -285,8 +285,8 @@ fetchSuggestion();
               Password
             </label>
             <PasswordInput
-              id="register-password"
               required
+              id="register-password"
               autoComplete="new-password"
               placeholder="Minimum 6 characters"
               value={password}
@@ -295,13 +295,13 @@ fetchSuggestion();
           </div>
 
           <div>
-            <label htmlFor="register-confirm" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)', marginBottom: '6px' }}>
+            <label htmlFor="register-confirm-password" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)', marginBottom: '6px' }}>
               Confirm Password
             </label>
             <PasswordInput
               required
+              id="register-confirm-password"
               autoComplete="new-password"
-              id="register-confirm"
               placeholder="Re-enter password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}

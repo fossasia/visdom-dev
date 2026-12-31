@@ -1,6 +1,7 @@
 /* Copyright 2017-present, The Visdom Authors */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+.auth-title { margin: 0; color: var(--vis-text); font-size: clamp(19px, 2vw, 24px); line-height: 1.2; }
 .auth-wrapper { background: var(--vis-accent-subtle); }
 .auth-panel { border-color: var(--vis-border); }
 .auth-panel a, .auth-panel .visdom-logo { color: var(--vis-brand); }

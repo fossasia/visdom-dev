@@ -88,6 +88,14 @@ it.each([
   await user.click(close);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(trigger).toHaveFocus();
+
+  await user.click(trigger);
+  await user.click(panel);
+  expect(panel.open).toBe(false);
+
+  await user.click(trigger);
+  await user.click(within(panel).getByRole('link', { name: action }));
+  expect(panel.open).toBe(false);
 });
 
 it('keeps public links available while the session is being checked', () => {

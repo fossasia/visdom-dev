@@ -95,7 +95,7 @@ const Start = () => {
             </ol>
             <details data-reveal className="st-script">
               <summary>Show the complete Python example</summary>
-              <pre className="st-code" tabIndex="0" aria-label="Connect your script to Visdom"><code>{plotSnippet()}</code></pre>
+              <pre className="st-code" aria-label="Connect your script to Visdom"><code>{plotSnippet()}</code></pre>
             </details>
           </div>
         </section>
