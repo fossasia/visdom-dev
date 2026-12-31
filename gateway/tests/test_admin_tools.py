@@ -1586,6 +1586,141 @@ def _trash_post(admin_client, intent, accounts, query=""):
     return admin_client.post(f"/admin/account-trash{query}", data=form, follow_redirects=False)
 
 
+@pytest.mark.parametrize("url", ["/admin/user/list", "/admin/account-trash"])
+def test_account_dates_and_filters_share_utc_boundaries(admin_client, monkeypatch, url):
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2027, 1, 1, 0, 10, tzinfo=timezone.utc)
+    monkeypatch.setattr(panel, "utcnow", lambda: now)
+    db = admin_client.staff_db
+    for days in range(9):
+        user = _account(db, f"day{days}@example.org")
+        user.tier = "pro"
+        user.created_at = now.replace(minute=0) - timedelta(days=days)
+        user.last_login_at = user.created_at if days else None
+    db.commit()
+
+    page = admin_client.get(url, params={"plan": "pro", "sortBy": "created_at", "sort": "desc"}).text
+    body = page.split("<tbody>")[1].split("</tbody>")[0]
+    assert 'title="2026-12-31 00:00 UTC"' in body
+    assert ">Today</time>" in body and ">Yesterday</time>" in body
+    for days in range(2, 7):
+        assert f">{days} days ago</time>" in body
+    assert ">A week ago</time>" in body and ">2026-12-24</time>" in body
+    assert ">Never</td>" in body
+    assert body.index("day0@example.org") < body.index("day8@example.org")
+
+    def matches(**params):
+        page = admin_client.get(url, params={"plan": "pro", **params})
+        assert page.status_code == 200
+        return [i for i in range(9) if f"day{i}@example.org" in page.text]
+
+    assert matches(joined="today", last_login="never") == [0]
+    assert matches(joined="yesterday") == [1]
+    assert matches(last_login="day_3") == [3]
+    assert matches(joined="week", last_login="day_7") == [7]
+    assert matches(joined="older_week") == [8]
+    assert matches(last_login="week") == list(range(1, 8))
+
+
+@pytest.mark.parametrize("url", ["/admin/user/list", "/admin/account-trash"])
+def test_account_lists_sort_underlying_values_with_never_last(admin_client, url):
+    from datetime import timedelta
+
+    db = admin_client.staff_db
+    early, late, never = [_account(db, f"{name}@sample.test") for name in ("first", "second", "third")]
+    early.tier = "pro"
+    late.tier = "free"
+    never.tier = "enterprise"
+    late.last_login_at = utcnow()
+    early.last_login_at = late.last_login_at - timedelta(minutes=5)
+    db.commit()
+
+    def order(field, direction):
+        search = "search" if url.endswith("/list") else "q"
+        page = admin_client.get(url, params={search: "SAMPLE.TEST", "sortBy": field, "sort": direction})
+        assert page.status_code == 200
+        body = page.text.split("<tbody>")[1].split("</tbody>")[0]
+        return sorted([early, late, never], key=lambda user: body.index(user.email))
+
+    assert order("tier", "asc") == [never, late, early]
+    assert order("tier", "desc") == [early, late, never]
+    assert order("last_login_at", "desc") == [late, early, never]
+    assert order("last_login_at", "asc") == [early, late, never]
+    for bad in ({"sortBy": "password_hash"}, {"joined": "never"}, {"last_login": "invalid"}):
+        assert admin_client.get(url, params=bad).status_code == 400
+
+
+def test_user_filters_respect_viewer_access_and_literal_search(admin_client):
+    db = admin_client.staff_db
+    viewer = create_staff(db, "viewer@example.org", "viewer")
+    _account(db, "one_two@example.org")
+    _account(db, "oneXtwo@example.org")
+    use_session(admin_client, db, viewer.email)
+    page = admin_client.get("/admin/user/list", params={"search": "ONE_T", "plan": "free"})
+    assert page.status_code == 200
+    assert 'aria-label="View one_two@example.org"' in page.text
+    assert "oneXtwo@example.org" not in page.text
+    assert "/admin/user/edit/" not in page.text
+    assert admin_client.get("/admin/account-trash").status_code == 403
+
+
+def test_account_trash_filters_are_independent_and_survive_post(admin_client):
+    from urllib.parse import parse_qs, urlsplit
+
+    db = admin_client.staff_db
+    one = _account(db, "before@example.org")
+    two = _account(db, "second@example.org")
+    other = _account(db, "after@example.org")
+    one.tier = two.tier = "pro"
+    two.last_login_at = utcnow()
+    db.commit()
+    _trash_post(admin_client, "trash", [one, two])
+    query = "?trash_plan=pro&trash_last_login=never&trash_sortBy=tier&q=AFTER&plan=free&sortBy=created_at"
+    page = admin_client.get("/admin/account-trash" + query).text
+    assert "before@example.org" in page and "second@example.org" not in page
+    assert "after@example.org" in page
+    assert 'name="trash_plan" value="pro"' in page
+    assert 'name="q" value="AFTER"' in page
+    assert admin_client.get("/admin/account-trash?trash_q=not-found").text.count("No accounts match") == 1
+    done = _trash_post(admin_client, "trash", [other], query=query)
+    params = parse_qs(urlsplit(done.headers["location"]).query)
+    assert params.pop("notice_kind") == ["success"]
+    params.pop("notice")
+    assert params == parse_qs(query[1:])
+
+
+def test_trash_filters_and_sorts_before_paginating(admin_client, monkeypatch):
+    monkeypatch.setattr(panel.AccountTrashView, "PICK_LIMIT", 1)
+    db = admin_client.staff_db
+    for name in ("aaa", "bbb", "ccc"):
+        _account(db, f"{name}@sample.test")
+    url = "/admin/account-trash?q=sample.test&sortBy=email&sort=desc"
+    first = admin_client.get(url).text
+    assert "ccc@sample.test" in first and "bbb@sample.test" not in first
+    assert "1 shown of 3" in " ".join(first.split())
+    second = admin_client.get(url + "&page=2").text
+    assert "bbb@sample.test" in second and "ccc@sample.test" not in second
+    assert "aaa@sample.test" in admin_client.get(url + "&page=5").text
+
+
+def test_trash_selection_respects_grants_and_protects_staff(admin_client):
+    db = admin_client.staff_db
+    member = create_staff(db, "deleter@example.org", "admin")
+    user = _account(db, "retired@example.org")
+    _trash_post(admin_client, "trash", [user])
+    page = admin_client.get("/admin/account-trash").text
+    assert 'aria-label="Select deleter@example.org" disabled' in page
+    _grant(admin_client, single=[("delete_accounts", member)])
+    use_session(admin_client, db, member.email)
+    page = admin_client.get("/admin/account-trash").text
+    assert 'data-action="delete"' in page
+    assert 'data-action="restore"' not in page and 'data-action="trash"' not in page
+    assert "notice_kind=error" in _trash_post(admin_client, "restore", [user]).headers["location"]
+    db.expire_all()
+    assert db.get(User, user.id).trashed_at is not None
+
+
 def test_trashing_locks_an_account_out_and_deletes_nothing(admin_client):
     """A trash action must invalidate sessions while retaining workspace data and its audit record."""
     from app.models import AdminAction, Workspace
