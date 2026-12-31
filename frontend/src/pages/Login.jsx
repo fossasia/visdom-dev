@@ -92,7 +92,7 @@ const Login = () => {
   };
 
   return (
-    <div className="auth-wrapper">
+    <main className="auth-wrapper" aria-label="Sign in">
       <div className="visdom-panel auth-panel">
         <div style={{ textAlign: 'center', marginBottom: '24px' }}>
           <h2 className="visdom-logo" style={{ fontSize: '24px', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
@@ -126,14 +126,16 @@ const Login = () => {
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div>
-            <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: 'var(--vis-text-muted)', marginBottom: '6px' }}>
+            <label htmlFor="login-email" style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)', marginBottom: '6px' }}>
               Email Address
             </label>
             <input
+              id="login-email"
               type="email"
+              autoComplete="email"
               required
               className="visdom-input"
-              placeholder="you@example.com"
+              placeholder="Your email address"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -141,7 +143,7 @@ const Login = () => {
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '6px' }}>
-              <label style={{ fontSize: '12px', fontWeight: '600', color: 'var(--vis-text-muted)' }}>
+              <label htmlFor="login-password" style={{ fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)' }}>
                 Password
               </label>
               <Link to="/forgot-password" state={{ email }} style={{ fontSize: '13px', color: 'var(--vis-brand)', textDecoration: 'none' }}>
@@ -149,6 +151,7 @@ const Login = () => {
               </Link>
             </div>
             <PasswordInput
+              id="login-password"
               required
               autoComplete="current-password"
               placeholder="••••••••"
@@ -175,7 +178,7 @@ const Login = () => {
           <Link to={`/cookies${location.search}`} state={{ from: location.state?.from }}>Cookies</Link>
         </div>
       </div>
-    </div>
+    </main>
   );
 };
 

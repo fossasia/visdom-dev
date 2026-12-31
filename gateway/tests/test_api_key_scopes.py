@@ -280,3 +280,72 @@ def test_the_proxy_gate_and_workspace_resolver_both_recheck_recent_keys(client, 
     key.is_active = False
     db_session.commit()
     assert gate().status_code == resolve().status_code == 401
+
+
+def test_revoking_one_key_does_not_revoke_another(client, make_user):
+    """Revoking one API key must not affect other keys owned by the same user."""
+    user = make_user(email="revoke-isolation@example.com")
+
+    first = client.post(
+        KEYS,
+        json={"name": "first-key"},
+        headers=user["headers"],
+    )
+    second = client.post(
+        KEYS,
+        json={"name": "second-key"},
+        headers=user["headers"],
+    )
+
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+
+    first_data = first.json()
+    second_data = second.json()
+
+    revoked = client.delete(
+        f"{KEYS}/{first_data['id']}",
+        headers=user["headers"],
+    )
+    assert revoked.status_code == 204
+
+    first_check = client.get(
+        KEY_CHECK,
+        headers={"X-API-KEY": first_data["raw_key"]},
+    )
+    second_check = client.get(
+        KEY_CHECK,
+        headers={"X-API-KEY": second_data["raw_key"]},
+    )
+
+    assert first_check.status_code == 401
+    assert second_check.status_code == 200
+
+
+def test_user_cannot_revoke_another_users_api_key(client, make_user):
+    """A user must not be able to revoke an API key belonging to another user."""
+    owner = make_user(email="key-owner@example.com")
+    attacker = make_user(email="key-attacker@example.com")
+
+    created = client.post(
+        KEYS,
+        json={"name": "owner-key"},
+        headers=owner["headers"],
+    )
+    assert created.status_code == 201, created.text
+
+    key_data = created.json()
+
+    revoke = client.delete(
+        f"{KEYS}/{key_data['id']}",
+        headers=attacker["headers"],
+    )
+
+    assert revoke.status_code == 404
+    assert revoke.json()["detail"] == "API Key not found or does not belong to you."
+
+    check = client.get(
+        KEY_CHECK,
+        headers={"X-API-KEY": key_data["raw_key"]},
+    )
+    assert check.status_code == 200

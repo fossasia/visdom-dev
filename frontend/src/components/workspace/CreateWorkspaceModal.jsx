@@ -6,12 +6,13 @@ import { useToast } from '../toast/useToast';
 import { parseApiError } from '../../utils/helpers';
 import ModalPortal from '../ModalPortal';
 
-const slugify = (value) =>
+const sanitizeSlugInput = (value) =>
   value
     .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-');
+
+const slugify = (value) => sanitizeSlugInput(value).replace(/^-+|-+$/g, '');
 
 const CreateWorkspaceModal = ({ onClose, onCreated }) => {
   const [name, setName] = useState('');
@@ -31,17 +32,25 @@ const CreateWorkspaceModal = ({ onClose, onCreated }) => {
 
   const handleSlugChange = (e) => {
     setSlugTouched(true);
-    setSlug(slugify(e.target.value));
+    setSlug(sanitizeSlugInput(e.target.value));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!name.trim() || !slug.trim()) return;
+    const cleanName = name.trim();
+    const cleanSlug = slugify(slug);
+    if (!cleanName) return;
+    if (!cleanSlug) {
+      setSlug('');
+      setError('Slug must contain at least one letter or number.');
+      return;
+    }
 
     setSubmitting(true);
     setError('');
+    setSlug(cleanSlug);
     try {
-      const response = await api.post('/workspaces', { name: name.trim(), slug: slug.trim() });
+      const response = await api.post('/workspaces', { name: cleanName, slug: cleanSlug });
       toast.success(`Workspace "${response.data.name}" created.`);
       onCreated(response.data);
     } catch (err) {
@@ -64,8 +73,9 @@ const CreateWorkspaceModal = ({ onClose, onCreated }) => {
 
       <form onSubmit={handleSubmit}>
         <div className="gc-field">
-          <label className="gc-label">Workspace Name</label>
+          <label htmlFor="workspace-name" className="gc-label">Workspace Name</label>
           <input
+            id="workspace-name"
             type="text"
             required
             autoFocus
@@ -77,8 +87,9 @@ const CreateWorkspaceModal = ({ onClose, onCreated }) => {
         </div>
 
         <div className="gc-field">
-          <label className="gc-label">Slug</label>
+          <label htmlFor="workspace-slug" className="gc-label">Slug</label>
           <input
+            id="workspace-slug"
             type="text"
             required
             className="gc-input"

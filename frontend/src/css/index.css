@@ -870,54 +870,56 @@ body {
 
 /* Put the existing navigation above the content on narrow screens. */
 @media (max-width: 767px) {
-  .gc-shell { flex-direction: column; }
-  .gc-sidebar {
-    position: static;
-    width: 100%;
-    height: auto;
-    overflow: visible;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 12px;
-    align-items: center;
-    padding: 12px 14px 0;
+  .gc-shell:not(:has(.gc-sidebar[data-pinned="false"])) {
+    flex-direction: column;
+    .gc-sidebar {
+      position: static;
+      width: 100%;
+      height: auto;
+      overflow: visible;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 12px;
+      align-items: center;
+      padding: 12px 14px 0;
+    }
+    .gc-logo { padding: 0; font-size: 18px; }
+    .gc-ws-switcher { margin: 0; min-width: 0; justify-self: end; max-width: 100%; width: max-content; }
+    .gc-sidebar-nav {
+      grid-column: 1 / -1;
+      flex-direction: row;
+      flex-wrap: wrap;
+      overflow: visible;
+      margin: 0;
+    }
+    .gc-tab {
+      width: auto;
+      flex: 1 0 auto;
+      font-size: 12px;
+      min-height: 36px;
+      padding: 8px 6px;
+      justify-content: center;
+    }
+    .gc-tab svg { display: none; }
+    .gc-tab-viz { margin: 0; border-top: none; }
+    .gc-sidebar-footer {
+      grid-column: 1 / -1;
+      flex-flow: row wrap;
+      align-items: center;
+      margin: 0;
+      padding: 6px 0 10px;
+      gap: 4px;
+    }
+    .gc-sidebar .gc-btn, .gc-sidebar-user-btn {
+      width: auto;
+      min-width: 0;
+      font-size: 12px;
+      gap: 4px;
+      padding: 0 6px;
+      height: 32px;
+    }
+    .gc-sidebar-user-btn { flex: 1 1 64px; }
   }
-  .gc-logo { padding: 0; font-size: 18px; }
-  .gc-ws-switcher { margin: 0; min-width: 0; justify-self: end; max-width: 100%; width: max-content; }
-  .gc-sidebar-nav {
-    grid-column: 1 / -1;
-    flex-direction: row;
-    flex-wrap: wrap;
-    overflow: visible;
-    margin: 0;
-  }
-  .gc-tab {
-    width: auto;
-    flex: 1 0 auto;
-    font-size: 12px;
-    min-height: 36px;
-    padding: 8px 6px;
-    justify-content: center;
-  }
-  .gc-tab svg { display: none; }
-  .gc-tab-viz { margin: 0; border-top: none; }
-  .gc-sidebar-footer {
-    grid-column: 1 / -1;
-    flex-flow: row wrap;
-    align-items: center;
-    margin: 0;
-    padding: 6px 0 10px;
-    gap: 4px;
-  }
-  .gc-sidebar .gc-btn, .gc-sidebar-user-btn {
-    width: auto;
-    min-width: 0;
-    font-size: 12px;
-    gap: 4px;
-    padding: 0 6px;
-    height: 32px;
-  }
-  .gc-sidebar-user-btn { flex: 1 1 64px; }
   .gc-main { padding: 16px 12px 32px; }
   .gc-panel { padding: 15px; }
   .gc-panel-title { font-size: 16px; }
