@@ -38,8 +38,9 @@ RETRY_BASE_SECONDS = 30
 MAX_RETRY_SECONDS = 3600
 MAX_RESPONSE_BODY_BYTES = 4096
 DNS_CONCURRENCY = 10
-# Must comfortably exceed REQUEST_TIMEOUT_SECONDS.
-LEASE_SECONDS = 60
+# Must exceed the maximum configured request deadline (60 seconds), with room
+# for claim/commit and finalization overhead before the worker releases the lease.
+LEASE_SECONDS = 120
 
 
 class PermanentDeliveryError(Exception):
