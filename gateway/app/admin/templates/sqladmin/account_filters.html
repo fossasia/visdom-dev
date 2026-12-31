@@ -1,0 +1,161 @@
+{# Copyright 2017-present, The Visdom Authors. SPDX-License-Identifier: Apache-2.0 #}
+{% macro filters_bar(filters, plans) %}
+<form class="ap-account-filters" method="get" action="#{{ filters.section }}" role="search"
+      aria-label="{{ {'users':'Users', 'trash':'In the trash', 'accounts':'Move to trash'}[filters.section] }}">
+  {% for name, value in filters.keep.items() %}
+  <input type="hidden" name="{{ name }}" value="{{ value }}">
+  {% endfor %}
+  <label class="ap-account-query">Search
+    <input type="search" name="{{ filters.search_key }}" value="{{ filters.search }}" autocomplete="off"
+           placeholder="Email or username">
+  </label>
+  <label>Plan
+    <select name="{{ filters.prefix }}plan">
+      <option value="" {% if not filters.plan %}selected{% endif %}>All plans</option>
+      {% for plan in plans %}
+      <option value="{{ plan }}" {% if filters.plan == plan %}selected{% endif %}>{{ plan }}</option>
+      {% endfor %}
+      {% if filters.plan and filters.plan not in plans %}
+      <option value="{{ filters.plan }}" selected>{{ filters.plan }}</option>
+      {% endif %}
+    </select>
+  </label>
+  {% for name, label in [('joined', 'Joined'), ('last_login', 'Last signed in')] %}
+  <div class="ap-date-filter">
+    <label for="{{ filters.section }}-{{ name }}">{{ label }}</label>
+    <select name="{{ filters.prefix }}{{ name }}" id="{{ filters.section }}-{{ name }}">
+      <option value="" hidden {% if not filters[name] %}selected{% endif %}>Any time</option>
+      {% if name == 'last_login' %}
+      <option value="never" {% if filters.last_login == 'never' %}selected{% endif %}>Never signed in</option>
+      {% endif %}
+      {% for value, text in filters.date_options.items() %}
+      <option value="{{ value }}" {% if filters[name] == value %}selected{% endif %}>{{ text }}</option>
+      {% endfor %}
+    </select>
+    <button type="button" aria-label="Clear {{ label }} filter">Clear</button>
+  </div>
+  {% endfor %}
+  <button class="ap-act ap-apply" type="submit">Apply</button>
+  {% if filters.filtered %}<a class="ap-reset" href="{{ filters.clear_link() }}">Clear filters</a>{% endif %}
+</form>
+{% endmacro %}
+
+{% macro heading(filters, name, label) %}
+{% set active = filters.sort_by == name %}
+<th scope="col"{% if active %} aria-sort="{{ 'ascending' if filters.sort == 'asc' else 'descending' }}"{% endif %}>
+  {% if name in filters.columns %}
+  <a class="ap-sort" href="{{ filters.sort_link(name) }}">
+    {{ label }}
+    <i aria-hidden="true" class="fa-solid fa-{{ ('arrow-up' if filters.sort == 'asc' else 'arrow-down') if active else 'sort' }}"></i>
+  </a>
+  {% else %}{{ label }}{% endif %}
+</th>
+{% endmacro %}
+
+{% macro pages(filters, page, sizes=()) %}
+{% if page.count and (page.has_previous or page.has_next or sizes) %}
+<nav class="ap-account-pages" aria-label="{{ filters.section | capitalize }} pages">
+  <span>{{ (page.page - 1) * page.page_size + 1 }}–{{ (page.page - 1) * page.page_size + (page.rows | length) }} of {{ page.count }}</span>
+  {% if sizes %}
+  <div class="dropdown">
+    <button type="button" class="ap-act dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">{{ page.page_size }} per page</button>
+    <div class="dropdown-menu">
+      {% for size in sizes %}
+      <a class="dropdown-item" href="{{ filters.link(pageSize=size, page=1) }}">{{ size }} per page</a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {% if page.has_previous %}<a href="{{ filters.link(page=page.page-1) }}">Previous</a>{% endif %}
+  {% for item in page.page_controls if page.has_previous or page.has_next %}
+    {% if item.number == page.page %}<strong aria-current="page">{{ item.number }}</strong>
+    {% else %}<a href="{{ filters.link(page=item.number) }}">{{ item.number }}</a>{% endif %}
+  {% endfor %}
+  {% if page.has_next %}<a href="{{ filters.link(page=page.page+1) }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}
+
+{% macro assets() %}
+<script>
+  document.addEventListener("click", event => {
+    const button = event.target.closest(".ap-date-filter button");
+    if (!button) return;
+    const field = button.parentElement.querySelector("select");
+    field.value = "";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    field.focus();
+  });
+
+  // Sorting also applies the filters currently visible above that table.
+  document.addEventListener("input", event => {
+    const field = event.target;
+    if (!field.closest(".ap-account-filters")) return;
+    for (const link of field.closest(".ap-account-card").querySelectorAll("a.ap-sort")) {
+      const url = new URL(link.href);
+      if (field.value) url.searchParams.set(field.name, field.value);
+      else url.searchParams.delete(field.name);
+      link.href = url.href;
+    }
+  });
+</script>
+<style>
+  .ap-account-card { scroll-margin-top: calc(var(--ap-chrome-height) + 18px); }
+  .ap-account-filters, .ap-account-pages {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 12px;
+    padding: 16px 18px;
+    font-size: 13px;
+    color: var(--vis-text-muted);
+    border-bottom: 1px solid var(--vis-border);
+  }
+  .ap-account-filters > label, .ap-date-filter { display: grid; gap: 5px; min-width: 0; flex: 1 1 136px; }
+  .ap-date-filter { position: relative; }
+  .ap-date-filter button {
+    position: absolute;
+    top: 0;
+    right: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--vis-brand);
+  }
+  .ap-date-filter:has(option[value=""]:checked) button { display: none; }
+  .ap-account-filters .ap-account-query { flex: 2 1 196px; }
+  .ap-account-filters input, .ap-account-filters select {
+    width: 100%;
+    min-width: 0;
+    padding: 6px 10px;
+    height: 36px;
+    border: 1px solid var(--vis-border);
+    border-radius: var(--vis-radius-2);
+    color: var(--vis-text);
+    background-color: var(--vis-bg-surface);
+    font-size: 14px;
+  }
+  .ap-account-card :focus-visible { outline: 2px solid var(--vis-focus-ring); outline-offset: 2px; }
+  .ap-account-filters .ap-apply {
+    height: 36px;
+    background: var(--vis-brand);
+    color: var(--vis-text-on-accent);
+    border-color: var(--vis-brand);
+  }
+  .ap-account-filters .ap-apply:hover:not(:disabled) {
+    background: var(--vis-brand-hover);
+    border-color: var(--vis-brand-hover);
+    color: var(--vis-text-on-accent);
+  }
+  .ap-reset { line-height: 36px; }
+  .ap-sort { white-space: nowrap; color: inherit; }
+  .ap-sort i { margin-left: 3px; font-size: 11px; opacity: .65; }
+  .ap-sort:hover, th[aria-sort] .ap-sort, .ap-account-pages a, .ap-reset { color: var(--vis-brand); }
+  .ap-account-card time { white-space: nowrap; cursor: help; }
+  .ap-account-pages { border: 0; border-top: 1px solid var(--vis-border); align-items: center; }
+  .ap-account-pages span { margin-right: auto; }
+  .ap-account-card .table :is(th,td) { padding-inline: 12px; }
+  .ap-account-card .table td:first-child { padding-left: 18px; }
+</style>
+{% endmacro %}

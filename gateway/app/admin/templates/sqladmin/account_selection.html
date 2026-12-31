@@ -1,0 +1,150 @@
+{# Copyright 2017-present, The Visdom Authors. SPDX-License-Identifier: Apache-2.0 #}
+<script>
+  (() => {
+    const dialog = document.querySelector(".ap-trash-review");
+    const submit = dialog.querySelector("[type=submit]");
+    const descriptions = {
+      trash: "They will be signed out and cannot sign in until restored. Nothing is deleted.",
+      restore: "Existing suspensions stay in place. Any paused deletion requests will resume.",
+      delete: "This cannot be undone. The accounts below will be deleted, along with any listed workspaces and their plots.",
+    };
+
+    const cancel = dialog.querySelector("[type=button]");
+    cancel.addEventListener("click", () => {
+      if (!submit.form.dataset.renewing) dialog.close();
+    });
+    dialog.addEventListener("cancel", event => {
+      if (submit.form.dataset.renewing) event.preventDefault();
+    });
+
+    function review(button, rows) {
+      const intent = button.dataset.action;
+      const count = rows.length + (rows.length === 1 ? " account" : " accounts");
+      const title = {
+        trash: "Move " + count + " to the trash?",
+        restore: "Restore " + count + "?",
+        delete: "Delete " + count + " for good?",
+      };
+      dialog.querySelector("h2").textContent = title[intent];
+      dialog.querySelector("p").textContent = descriptions[intent];
+      submit.value = intent;
+      submit.textContent = button.textContent;
+      submit.classList.toggle("is-danger", intent !== "restore");
+      submit.classList.toggle("is-primary", intent === "restore");
+      // Submit exactly the IDs reviewed, even if session renewal delays the POST.
+      dialog.querySelector("ul").replaceChildren(...rows.map(row => {
+        const item = document.createElement("li");
+        item.textContent = row.dataset.email;
+        if (intent === "delete" && row.dataset.workspaces) {
+          item.textContent += " — " + row.dataset.workspaces;
+        }
+        const id = document.createElement("input");
+        id.type = "hidden";
+        id.name = "row_ids";
+        id.value = row.querySelector("input").value;
+        item.append(id);
+        return item;
+      }));
+      dialog.showModal();
+    }
+
+    for (const card of document.querySelectorAll(".ap-trash-list .ap-account-card")) {
+      const all = card.querySelector("[data-all]");
+      if (!all) continue;
+      const rows = [...card.querySelectorAll("tbody tr")];
+      const box = row => row.querySelector("input");
+      const available = () => rows.filter(row => !row.hidden && !box(row).disabled);
+      const selected = () => available().filter(row => box(row).checked);
+      const actions = card.querySelectorAll("[data-action]");
+      const filters = [...card.querySelectorAll("select")];
+      const tip = card.querySelector("[data-tip]");
+      const hint = tip.textContent;
+      const search = card.querySelector("[type=search]");
+      const count = card.querySelector("[data-count]");
+      const total = count.textContent;
+      let anchor = null;
+
+      function update() {
+        const visible = available();
+        const picked = selected();
+        const pending = filters.some(field => !field.selectedOptions[0].defaultSelected);
+        all.disabled = visible.length === 0;
+        all.checked = picked.length > 0 && picked.length === visible.length;
+        all.indeterminate = picked.length > 0 && !all.checked;
+        card.querySelector("output").textContent = picked.length + " selected";
+        card.querySelector('[data-pick="all"]').disabled = all.disabled || all.checked;
+        card.querySelector('[data-pick="clear"]').disabled = !picked.length;
+        const deletable = card.querySelector('[data-pick="delete"]');
+        if (deletable) deletable.disabled = !visible.some(row => row.hasAttribute("data-delete"));
+        tip.textContent = hint;
+        for (const button of actions) {
+          const blocked = picked.some(row => !row.hasAttribute("data-" + button.dataset.action));
+          button.disabled = !picked.length || blocked || pending;
+          if (blocked) tip.textContent = button.dataset.action === "delete"
+            ? "Some accounts cannot be deleted. Select deletable replaces your selection with all eligible rows shown."
+            : "Deselect accounts where plot removal has started to restore the others.";
+        }
+        if (pending) tip.textContent = "Apply your filters to update the list before continuing.";
+      }
+
+      function pick(mode) {
+        for (const row of available()) {
+          box(row).checked = mode === "all" || (mode === "delete" && row.hasAttribute("data-delete"));
+        }
+        anchor = null;
+        update();
+      }
+
+      all.addEventListener("change", () => pick(all.checked ? "all" : "clear"));
+      for (const field of filters) field.addEventListener("change", () => pick("clear"));
+      for (const button of card.querySelectorAll("[data-pick]")) {
+        button.addEventListener("click", () => pick(button.dataset.pick));
+      }
+      for (const button of actions) {
+        button.addEventListener("click", () => review(button, selected()));
+      }
+
+      const body = card.querySelector("tbody");
+      body.addEventListener("mousedown", event => {
+        if (event.shiftKey) event.preventDefault();
+      });
+      body.addEventListener("click", event => {
+        // Keep the shared checkbox handler from extending a range into disabled rows.
+        event.stopPropagation();
+        const row = event.target.closest("tr");
+        if (!row || box(row).disabled || event.target.closest("a, button")) return;
+        if (event.target !== box(row)) {
+          if (!window.getSelection().isCollapsed) return;
+          box(row).checked = !box(row).checked;
+        }
+        if (event.shiftKey && anchor) {
+          const visible = available();
+          const first = visible.indexOf(anchor);
+          const last = visible.indexOf(row);
+          for (const other of visible.slice(Math.min(first, last), Math.max(first, last) + 1)) {
+            box(other).checked = box(row).checked;
+          }
+        }
+        anchor = row;
+        update();
+      });
+
+      search.addEventListener("input", () => {
+        const text = search.value.trim().toLowerCase();
+        let shown = 0;
+        for (const row of rows) {
+          row.hidden = ![row.dataset.email, row.dataset.username].some(value => value.toLowerCase().includes(text));
+          if (row.hidden) box(row).checked = false;
+          else shown++;
+        }
+        const more = count.hasAttribute("data-partial") ? " · Apply to search all pages" : "";
+        count.textContent = text === search.defaultValue.toLowerCase() ? total : shown + " shown" + more;
+        anchor = null;
+        update();
+      });
+
+      window.addEventListener("pageshow", () => pick("clear"));
+      update();
+    }
+  })();
+</script>
