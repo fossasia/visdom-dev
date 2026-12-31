@@ -264,6 +264,10 @@ class UserAdmin(ChangeableView, model=User):
     ]
     column_default_sort = (User.created_at, True)
     column_details_exclude_list = [User.password_hash]
+    column_formatters_detail = {
+        User.created_at: lambda row, _: account_date(row.created_at, utcnow().date()),
+        User.last_login_at: lambda row, _: account_date(row.last_login_at, utcnow().date(), "Never"),
+    }
     column_formatters = {
         User.created_at: lambda row, _, request: account_date(row.created_at, request.state.accounts.today),
         User.last_login_at: lambda row, _, request: account_date(

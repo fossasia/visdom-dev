@@ -12,14 +12,12 @@ from starlette.exceptions import HTTPException
 
 from app.models import User
 
-RECENT = ("Today", "Yesterday", *(f"{n} days ago" for n in range(2, 7)), "A week ago")
-EXACT_DAYS = {"today": 0, "yesterday": 1, **{f"day_{n}": n for n in range(2, 8)}}
+RECENT = ("Today", "Yesterday", *(f"{n} days ago" for n in range(2, 7)), "1 week ago")
 DATE_OPTIONS = {
-    **{key: RECENT[n] for key, n in EXACT_DAYS.items()},
+    "today": "Today",
     "week": "Within a week",
-    "older_week": "Over a week ago",
+    "older_month": "Over 30 days",
     "month": "Within 30 days",
-    "older_month": "Over 30 days ago",
 }
 COLUMNS = {
     "email": User.email,
@@ -61,11 +59,9 @@ def _by_date(stmt, column, period, today):
     if period not in DATE_OPTIONS:
         raise HTTPException(400, "Invalid account date filter.")
     midnight = datetime.combine(today, time.min, tzinfo=timezone.utc)
-    if period in EXACT_DAYS:
-        start = midnight - timedelta(days=EXACT_DAYS[period])
-        return stmt.filter(column >= start, column < start + timedelta(days=1))
-    start = midnight - timedelta(days=7 if period.endswith("week") else 30)
-    if period.startswith("older_"):
+    days = {"today": 0, "week": 7, "month": 30, "older_month": 30}[period]
+    start = midnight - timedelta(days=days)
+    if period == "older_month":
         return stmt.filter(column < start)
     return stmt.filter(column >= start, column < midnight + timedelta(days=1))
 

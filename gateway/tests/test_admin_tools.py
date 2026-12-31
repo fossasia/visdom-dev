@@ -1593,34 +1593,60 @@ def test_account_dates_and_filters_share_utc_boundaries(admin_client, monkeypatc
     now = datetime(2027, 1, 1, 0, 10, tzinfo=timezone.utc)
     monkeypatch.setattr(panel, "utcnow", lambda: now)
     db = admin_client.staff_db
-    for days in range(9):
+    ages = [*range(9), 30, 31]
+    for days in ages:
         user = _account(db, f"day{days}@example.org")
         user.tier = "pro"
         user.created_at = now.replace(minute=0) - timedelta(days=days)
-        user.last_login_at = user.created_at if days else None
+        user.last_login_at = user.created_at if days != 8 else None
     db.commit()
 
     page = admin_client.get(url, params={"plan": "pro", "sortBy": "created_at", "sort": "desc"}).text
     body = page.split("<tbody>")[1].split("</tbody>")[0]
     assert 'title="2026-12-31 00:00 UTC"' in body
-    assert ">Today</time>" in body and ">Yesterday</time>" in body
-    for days in range(2, 7):
-        assert f">{days} days ago</time>" in body
-    assert ">A week ago</time>" in body and ">2026-12-24</time>" in body
+    for label in ("Today", "Yesterday", *(f"{n} days ago" for n in range(2, 7)), "1 week ago"):
+        assert body.count(f">{label}</time>") == 2
+    assert ">2026-12-24</time>" in body
     assert ">Never</td>" in body
     assert body.index("day0@example.org") < body.index("day8@example.org")
 
     def matches(**params):
         page = admin_client.get(url, params={"plan": "pro", **params})
         assert page.status_code == 200
-        return [i for i in range(9) if f"day{i}@example.org" in page.text]
+        return [i for i in ages if f"day{i}@example.org" in page.text]
 
-    assert matches(joined="today", last_login="never") == [0]
-    assert matches(joined="yesterday") == [1]
-    assert matches(last_login="day_3") == [3]
-    assert matches(joined="week", last_login="day_7") == [7]
-    assert matches(joined="older_week") == [8]
-    assert matches(last_login="week") == list(range(1, 8))
+    assert matches(joined="today", last_login="today") == [0]
+    assert matches(last_login="never") == [8]
+    assert matches(joined="week") == matches(last_login="week") == list(range(8))
+    assert matches(joined="month") == [*range(9), 30]
+    assert matches(last_login="month") == [*range(8), 30]
+    assert matches(joined="older_month") == matches(last_login="older_month") == [31]
+
+
+def test_account_date_choices_and_user_details(admin_client, monkeypatch):
+    import re
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2027, 1, 15, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(panel, "utcnow", lambda: now)
+    db = admin_client.staff_db
+    user = _account(db, "recent@example.org")
+    user.created_at = now - timedelta(days=7)
+    user.last_login_at = now - timedelta(days=1)
+    db.commit()
+    details = admin_client.get(f"/admin/user/details/{user.id}").text
+    assert ">1 week ago</time>" in details and ">Yesterday</time>" in details
+    _trash_post(admin_client, "trash", [user])
+    choices = ["Today", "Within a week", "Over 30 days", "Within 30 days"]
+    for url, prefix in [("/admin/user/list", ""), ("/admin/account-trash", ""), ("/admin/account-trash", "trash_")]:
+        page = admin_client.get(url).text
+        for field in ("joined", "last_login"):
+            menu = page.split(f'<select name="{prefix}{field}"')[1].split("</select>")[0]
+            labels = re.findall(r'<option(?![^>]*hidden)[^>]*>([^<]+)</option>', menu)
+            assert labels == (["Never signed in"] if field == "last_login" else []) + choices
+        if prefix:
+            row = page.split("<tbody>")[1].split("</tbody>")[0]
+            assert ">1 week ago</time>" in row and ">Yesterday</time>" in row
 
 
 @pytest.mark.parametrize("url", ["/admin/user/list", "/admin/account-trash"])
@@ -1695,6 +1721,7 @@ def test_trash_filters_and_sorts_before_paginating(admin_client, monkeypatch):
     db = admin_client.staff_db
     for name in ("aaa", "bbb", "ccc"):
         _account(db, f"{name}@sample.test")
+    _account(db, "zzz@unrelated.test")
     url = "/admin/account-trash?q=sample.test&sortBy=email&sort=desc"
     first = admin_client.get(url).text
     assert "ccc@sample.test" in first and "bbb@sample.test" not in first

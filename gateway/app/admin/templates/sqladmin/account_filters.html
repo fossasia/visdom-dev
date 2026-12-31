@@ -21,9 +21,10 @@
     </select>
   </label>
   {% for name, label in [('joined', 'Joined'), ('last_login', 'Last signed in')] %}
-  <label>{{ label }}
-    <select name="{{ filters.prefix }}{{ name }}">
-      <option value="" {% if not filters[name] %}selected{% endif %}>Any time</option>
+  <div class="ap-date-filter">
+    <label for="{{ filters.section }}-{{ name }}">{{ label }}</label>
+    <select name="{{ filters.prefix }}{{ name }}" id="{{ filters.section }}-{{ name }}">
+      <option value="" hidden {% if not filters[name] %}selected{% endif %}>Any time</option>
       {% if name == 'last_login' %}
       <option value="never" {% if filters.last_login == 'never' %}selected{% endif %}>Never signed in</option>
       {% endif %}
@@ -31,7 +32,8 @@
       <option value="{{ value }}" {% if filters[name] == value %}selected{% endif %}>{{ text }}</option>
       {% endfor %}
     </select>
-  </label>
+    <button type="button" aria-label="Clear {{ label }} filter">Clear</button>
+  </div>
   {% endfor %}
   <button class="ap-act ap-apply" type="submit">Apply</button>
   {% if filters.filtered %}<a class="ap-reset" href="{{ filters.clear_link() }}">Clear filters</a>{% endif %}
@@ -76,6 +78,16 @@
 
 {% macro assets() %}
 <script>
+  document.addEventListener("click", event => {
+    const button = event.target.closest(".ap-date-filter button");
+    if (!button) return;
+    const field = button.parentElement.querySelector("select");
+    field.value = "";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    field.focus();
+  });
+
   // Sorting also applies the filters currently visible above that table.
   document.addEventListener("input", event => {
     const field = event.target;
@@ -100,7 +112,18 @@
     color: var(--ap-ink-soft);
     border-bottom: 1px solid var(--ap-hairline);
   }
-  .ap-account-filters label { display: grid; gap: 5px; min-width: 0; flex: 1 1 136px; }
+  .ap-account-filters > label, .ap-date-filter { display: grid; gap: 5px; min-width: 0; flex: 1 1 136px; }
+  .ap-date-filter { position: relative; }
+  .ap-date-filter button {
+    position: absolute;
+    top: 0;
+    right: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ap-blue);
+  }
+  .ap-date-filter:has(option[value=""]:checked) button { display: none; }
   .ap-account-filters .ap-account-query { flex: 2 1 196px; }
   .ap-account-filters input, .ap-account-filters select {
     width: 100%;
