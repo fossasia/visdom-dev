@@ -1,5 +1,6 @@
 /* Copyright 2017-present, The Visdom Authors */
 import { Link, useLocation } from 'react-router-dom';
+import '../css/recovery.css';
 
 const LABEL = { display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--vis-text)', marginBottom: '6px' };
 const NOTE = { textAlign: 'center', marginTop: '20px', fontSize: '13px', color: 'var(--vis-text-muted)' };
@@ -38,7 +39,7 @@ const AuthShell = ({ subtitle, children }) => {
   const kept = { from: location.state?.from };
 
   return (
-    <div className="auth-wrapper">
+    <div className="auth-wrapper recovery">
       <div className="visdom-panel auth-panel">
         <div style={{ textAlign: 'center', marginBottom: '24px' }}>
           <div className="visdom-logo" style={{ fontSize: '24px', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>

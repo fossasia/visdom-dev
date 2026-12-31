@@ -125,6 +125,7 @@ describe('Login', () => {
     renderLogin('/reset-password#token=reset-link');
 
     const password = screen.getByLabelText('New Password');
+    expect(password).toHaveAccessibleDescription(/6 characters.*12.*staff/i);
     const confirm = screen.getByLabelText('Confirm Password');
     const save = screen.getByRole('button', { name: 'Set new password' });
     await user.type(password, 'a'.repeat(11));
