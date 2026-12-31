@@ -34,8 +34,13 @@ if (synced !== template) {
   }
 }
 
-const names = new Set([...css.matchAll(/(--vis-[\w-]+)\s*:/g)].map(match => match[1]));
-// Ignore links, URL fragments and inline comments when scanning for colours.
+// Match strings first so a quoted URL cannot start a line comment.
+const stringsAndComments = /\burl\([^)]*\)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+const withoutComments = text => text.replace(stringsAndComments, match =>
+  match.startsWith('/') ? match.replace(/[^\n]/g, ' ') : match
+);
+
+const names = new Set([...withoutComments(css).matchAll(/(--vis-[\w-]+)\s*:/g)].map(match => match[1]));
 const literal = /#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})\b|\b(?:rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch))\(/i;
 const paths = ['frontend/src/**/*.{css,js,jsx,ts,tsx}', 'gateway/app/admin/templates/**/*.html'];
 for (const file of globSync(paths, { cwd: root })) {
@@ -44,19 +49,23 @@ for (const file of globSync(paths, { cwd: root })) {
   const text = path === staff
     ? before + template.slice(from + start.length, to).replace(/[^\n]/g, '') + after
     : read(path);
-  for (const [i, line] of text.split('\n').entries()) {
-    const report = message => {
-      console.error(path + ':' + (i + 1) + ' ' + message);
-      process.exitCode = 1;
-    };
-    if (path !== source) {
-      const values = line.replace(/\b(?:href|to)\s*=\s*["'][^"']*["']|url\([^)]*\)|\/\/.*$|\/\*.*?\*\//gi, '');
+  const report = (line, message) => {
+    console.error(path + ':' + line + ' ' + message);
+    process.exitCode = 1;
+  };
+  const code = withoutComments(text);
+  if (path !== source) {
+    for (const [i, line] of code.split('\n').entries()) {
+      const values = line.replace(/\b(?:href|to)\s*=\s*["'][^"']*["']|url\([^)]*\)/gi, '');
       const colour = values.match(literal);
-      if (colour) report('Use a shared token for ' + colour[0] + '.');
-      if (/--vis-[\w-]+\s*:/.test(line)) report('Define shared tokens only in ' + source + '.');
+      if (colour) report(i + 1, 'Use a shared token for ' + colour[0] + '.');
+      if (/--vis-[\w-]+\s*:/.test(line)) report(i + 1, 'Define shared tokens only in ' + source + '.');
     }
-    for (const [, token] of line.matchAll(/var\(\s*(--vis-[\w-]+)/g)) {
-      if (!names.has(token)) report('Unknown token ' + token + '.');
-    }
+  }
+  for (const match of code.matchAll(/var\(\s*(--vis-[\w-]+)/g)) {
+    const token = match[1];
+    if (names.has(token)) continue;
+    const offset = match.index + match[0].length - token.length;
+    report(code.slice(0, offset).split('\n').length, 'Unknown token ' + token + '.');
   }
 }
