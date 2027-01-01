@@ -66,9 +66,12 @@ def create_refresh_token(data: dict, expires_delta: Optional[datetime.timedelta]
     return encoded_jwt
 
 
-def session_claims(user) -> Dict[str, Any]:
-    """Builds the JWT claim set identifying a user's current session generation."""
-    return {"sub": str(user.id), "tv": user.token_version or 0}
+def session_claims(user, auth_session=None) -> Dict[str, Any]:
+    """Build an immutable claim snapshot for an account and browser session."""
+    claims = {"sub": str(user.id), "tv": user.token_version or 0}
+    if auth_session is not None:
+        claims.update({"sid": str(auth_session.id), "sg": auth_session.generation})
+    return claims
 
 
 def claims_match_user(payload: Dict[str, Any], user) -> bool:
