@@ -1672,6 +1672,8 @@ class PermissionsView(BaseView):
     async def permissions_page(self, request: Request):
         if not self._allowed(request):
             return Response("Forbidden", status_code=403)
+        if request.method == "POST" and not _same_origin(request):
+            return Response("Forbidden", status_code=403)
 
         db = SessionLocal()
         try:
@@ -1756,6 +1758,8 @@ class LimitBypassView(BaseView):
             return Response("Forbidden", status_code=403)
 
         if request.method == "POST":
+            if not _same_origin(request):
+                return Response("Forbidden", status_code=403)
             kind, message = await self._act(request)
             query = urlencode({"notice": message, "notice_kind": kind})
             return RedirectResponse(request.url.replace(query=query), status_code=303)
