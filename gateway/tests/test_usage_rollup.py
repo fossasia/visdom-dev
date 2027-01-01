@@ -323,3 +323,61 @@ def test_a_workspace_emptied_out_drops_to_zero_storage(
     workspace_id = _rows(db_session)[0].workspace_id
     assert latest_storage(db_session, [workspace_id]) == {workspace_id: 0}
     assert len(_rows(db_session)) == 2
+def test_crossing_workspace_storage_threshold_enqueues_webhook(
+    client,
+    make_user,
+    make_workspace,
+    db_session,
+    monkeypatch,
+):
+    from uuid import UUID
+
+    from app.models import WebhookDelivery, WebhookEndpoint
+
+    owner = make_user()
+    workspace = make_workspace(owner)
+    workspace_id = UUID(workspace["id"])
+
+    monkeypatch.setattr(
+        usage_rollup,
+        "workspace_storage_limit",
+        lambda db, ws: 1000,
+    )
+
+    endpoint = WebhookEndpoint(
+        workspace_id=workspace_id,
+        url="https://example.com/webhook",
+        description="Quota warning test",
+        secret_ciphertext="test-secret",
+        events=["usage.quota_warning"],
+        is_active=True,
+    )
+    db_session.add(endpoint)
+    db_session.commit()
+
+    # First sample establishes the baseline.
+    _tick(db_session, (A, True, [_entry(workspace["id"], stored=700)]))
+
+    # Usage remains below the 80% threshold.
+    _tick(db_session, (A, True, [_entry(workspace["id"], stored=700)]))
+
+    assert db_session.query(WebhookDelivery).count() == 0
+
+    # Usage increases from 700 to 850 bytes, crossing 80%.
+    _tick(db_session, (A, True, [_entry(workspace["id"], stored=850)]))
+
+    delivery = (
+        db_session.query(WebhookDelivery)
+        .filter_by(
+            endpoint_id=endpoint.id,
+            event_type="usage.quota_warning",
+        )
+        .first()
+    )
+
+    assert delivery is not None
+    assert delivery.status == "pending"
+    assert delivery.payload["workspace_id"] == workspace["id"]
+    assert delivery.payload["used_bytes"] == 850
+    assert delivery.payload["limit_bytes"] == 1000
+    assert delivery.payload["usage_percent"] == 85.0

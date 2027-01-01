@@ -11,7 +11,7 @@ Manages database paths, JWT encryption secrets, and token expiration times.
 
 import datetime
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     DB_MAX_OVERFLOW: int = 5
     COOKIE_SECURE: bool = False
     JWT_SECRET: str
+    WEBHOOK_REQUEST_TIMEOUT_SECONDS: float = Field(default=10.0, ge=1.0, le=60.0)
+    WEBHOOK_ENCRYPTION_KEY: str = ""
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7

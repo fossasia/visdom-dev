@@ -14,12 +14,14 @@ from app.admin import janitor, mount_admin
 from app.admin.activity import activity_per_instance
 from app.config import settings
 from app.database import SessionLocal
-from app.routers import api_keys, auth, billing, health, usage, visdom, workspaces
+from app.routers import api_keys, auth, billing, health, usage, visdom, webhooks, workspaces
+from app.services.webhook_delivery import deliver_due_deliveries
 
 FIRST_TICK_SECONDS = 300
 INVITE_SWEEP_HOURS = 6
 _KEY_REVOCATION_LOCK = 7234094
-
+WEBHOOK_DELIVERY_INTERVAL_SECONDS = 10
+WEBHOOK_DELIVERY_BATCH_SIZE = 20
 
 async def _sample_usage_forever(seconds: int) -> None:
     """Bank what the instances have counted, on a tick.
@@ -125,12 +127,57 @@ async def _expire_invites_forever(hours: int) -> None:
             logging.exception("invite expiry tick failed")
 
 
+
+def _deliver_due_webhooks_once() -> int:
+    """Run one webhook delivery batch in a worker thread."""
+    with SessionLocal() as db:
+        return asyncio.run(
+            deliver_due_deliveries(
+                db,
+                limit=WEBHOOK_DELIVERY_BATCH_SIZE,
+            )
+        )
+
+
+async def _deliver_webhooks_forever(seconds: int) -> None:
+    """Continuously process queued webhook deliveries."""
+    while True:
+        await asyncio.sleep(seconds)
+
+        worker = asyncio.create_task(
+            asyncio.to_thread(_deliver_due_webhooks_once)
+        )
+
+        try:
+            processed = await asyncio.shield(worker)
+
+            if processed:
+                logging.info(
+                    "processed %d webhook delivery job(s)",
+                    processed,
+                )
+
+        except asyncio.CancelledError:
+            # Wait for the active thread to finish before shutting down.
+            await asyncio.gather(worker, return_exceptions=True)
+            raise
+
+        except Exception:
+            logging.exception("webhook delivery worker failed")
+
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Start the background ticks that are switched on, and cancel them on shutdown."""
     seconds = settings.USAGE_SAMPLE_SECONDS
     hours = settings.RETENTION_SWEEP_HOURS
     tasks = []
+    tasks.append(
+        asyncio.create_task(
+            _deliver_webhooks_forever(
+                WEBHOOK_DELIVERY_INTERVAL_SECONDS
+            )
+        )
+    )
     gap = payments.setup_gap()
     if gap:
         logging.warning(gap)
@@ -176,6 +223,7 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(api_keys.router, prefix="/api/v1")
 app.include_router(health.router, prefix="/api/v1")
 app.include_router(workspaces.router, prefix="/api/v1")
+app.include_router(webhooks.router, prefix="/api/v1")
 app.include_router(billing.router, prefix="/api/v1")
 app.include_router(usage.router, prefix="/api/v1")
 app.include_router(visdom.router, prefix="/api/v1")

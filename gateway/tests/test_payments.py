@@ -685,3 +685,57 @@ def test_refused_file_removal_keeps_a_confirmed_cancellation(
     account = _account(db_session, user)
     assert account.trashed_at is not None
     assert account.tier == "free"
+
+def test_plan_updated_event_is_queued_when_subscription_changes_tier(
+    client, make_user, make_workspace, fake, db_session
+):
+    from uuid import UUID
+
+    from app.models import WebhookDelivery, WebhookEndpoint
+
+    user = make_user()
+    workspace = make_workspace(user)
+
+    account = _account(db_session, user)
+    previous_tier = account.tier
+    account.stripe_customer_id = "cus_test_1"
+
+    endpoint = WebhookEndpoint(
+        workspace_id=UUID(workspace["id"]),
+        url="https://example.com/webhook",
+        description="Plan update test",
+        secret_ciphertext="test-encrypted-secret",
+        events=["plan.updated"],
+        is_active=True,
+    )
+
+    db_session.add(endpoint)
+    db_session.commit()
+
+    fake.subscriptions["sub_1"] = _subscription()
+
+    response = _send(
+        client,
+        "customer.subscription.created",
+        {"id": "sub_1"},
+    )
+
+    assert response.status_code == 200
+
+    account = _account(db_session, user)
+    assert account.tier == "pro"
+
+    delivery = (
+        db_session.query(WebhookDelivery)
+        .filter_by(
+            endpoint_id=endpoint.id,
+            event_type="plan.updated",
+        )
+        .first()
+    )
+
+    assert delivery is not None
+    assert delivery.status == "pending"
+    assert delivery.payload["previous_plan"] == previous_tier
+    assert delivery.payload["new_plan"] == "pro"
+    assert delivery.payload["workspace_id"] == workspace["id"]

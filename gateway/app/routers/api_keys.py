@@ -15,6 +15,7 @@ from app.config import settings
 from app.dependencies import get_current_user, get_db
 from app.models import APIKey, Membership, User, Workspace
 from app.schemas import APIKeyCreate, APIKeyCreatedResponse, APIKeyResponse
+from app.services.webhook_delivery import enqueue_event
 from app.usage import refuse_if_at_limit
 
 router = APIRouter(prefix="/keys", tags=["keys"])
@@ -108,6 +109,31 @@ def revoke_api_key(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="API Key not found or does not belong to you."
+        )
+
+    if key.scope == "workspace":
+        workspace_ids = [workspace.id for workspace in key.workspaces]
+    else:
+        workspace_ids = [
+            membership.workspace_id
+            for membership in db.query(Membership)
+            .filter(
+                Membership.user_id == key.user_id,
+                Membership.status == "active",
+            )
+            .all()
+        ]
+
+    for workspace_id in workspace_ids:
+        enqueue_event(
+            db,
+            workspace_id,
+            "api_key.revoked",
+            {
+                "workspace_id": str(workspace_id),
+                "api_key_id": str(key.id),
+                "key_name": key.name,
+            },
         )
 
     db.delete(key)

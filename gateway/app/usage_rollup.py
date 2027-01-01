@@ -40,7 +40,8 @@ from sqlalchemy.orm import Session
 
 from app import heartbeat
 from app.models import UsageBaseline, Workspace, WorkspaceUsageHour, utcnow
-from app.usage import latest_storage
+from app.services.webhook_delivery import enqueue_event
+from app.usage import latest_storage, workspace_storage_limit
 
 _COUNTERS = ("writes", "broadcasts", "broadcast_bytes")
 _TICK_LOCK = 7234091
@@ -223,10 +224,47 @@ def record(db: Session, totals: dict, when: datetime.datetime | None = None) -> 
             continue
         if worked:
             row = _row(db, rows, as_uuid, bucket)
+
+            previous_bytes = stored.get(as_uuid, 0)
+            current_bytes = slot["peak_bytes"]
+
             for name in _COUNTERS:
                 setattr(row, name, (getattr(row, name) or 0) + slot[name])
-            row.peak_bytes = max(row.peak_bytes or 0, slot["peak_bytes"])
-            row.current_bytes = slot["peak_bytes"]
+
+            row.peak_bytes = max(row.peak_bytes or 0, current_bytes)
+            row.current_bytes = current_bytes
+
+            workspace = db.query(Workspace).filter(
+                Workspace.id == as_uuid
+            ).first()
+
+            if workspace is not None:
+                limit_bytes = workspace_storage_limit(db, workspace)
+
+                if (
+                    limit_bytes
+                    and previous_bytes < limit_bytes * 0.8
+                    and current_bytes >= limit_bytes * 0.8
+                ):
+                    enqueue_event(
+                        db,
+                        as_uuid,
+                        "usage.quota_warning",
+                        {
+                            "workspace_id": str(as_uuid),
+                            "used_bytes": current_bytes,
+                            "limit_bytes": limit_bytes,
+                            "usage_percent": round(
+                                current_bytes / limit_bytes * 100, 2
+                            ),
+                        },
+                        event_id=str(
+                            uuid.uuid5(
+                                uuid.NAMESPACE_URL,
+                                f"quota-warning:{as_uuid}:{bucket.isoformat()}",
+                            )
+                        ),
+                    )
         if minutes:
             row = _row(db, rows, as_uuid, hour_of(slot["hour"]))
             row.minutes_mask = (row.minutes_mask or 0) | slot["mask"]
