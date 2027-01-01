@@ -385,6 +385,62 @@ def test_an_ended_subscription_leaves_a_plan_staff_gave(client, make_user, fake,
     assert _account(db_session, user).tier == "enterprise"
 
 
+def test_a_replaced_price_keeps_its_subscribers_on_the_plan(client, make_user, fake, db_session):
+    user = make_user()
+    _paying(client, db_session, fake, user)
+    db_session.get(Plan, "pro").stripe_price_id = "price_pro_2"
+    db_session.commit()
+    _send(client, "customer.subscription.updated", {"id": "sub_1"})
+
+    shown = client.get(f"{BILLING}/subscription", headers=user["headers"]).json()
+    assert shown["tier"] == "pro"
+    assert shown["billing"]["plan_id"] == "pro"
+
+
+def test_a_subscription_on_a_replaced_price_still_ends(client, make_user, fake, db_session):
+    user = make_user()
+    _paying(client, db_session, fake, user)
+    db_session.get(Plan, "pro").stripe_price_id = "price_pro_2"
+    db_session.commit()
+    fake.subscriptions["sub_1"]["status"] = "canceled"
+    _send(client, "customer.subscription.deleted", {"id": "sub_1"})
+    assert _account(db_session, user).tier == "free"
+
+
+def test_a_plan_changed_in_the_portal_outlasts_the_one_first_bought(client, make_user, fake, db_session):
+    user = make_user()
+    db_session.get(Plan, "enterprise").stripe_price_id = "price_enterprise"
+    db_session.commit()
+    _paying(client, db_session, fake, user, price="price_enterprise", metadata={"plan_id": "pro"})
+    assert _account(db_session, user).tier == "enterprise"
+    db_session.get(Plan, "enterprise").stripe_price_id = "price_enterprise_2"
+    db_session.commit()
+    _send(client, "customer.subscription.updated", {"id": "sub_1"})
+    assert _account(db_session, user).tier == "enterprise"
+    assert db_session.get(Subscription, "sub_1").plan_id == "enterprise"
+
+
+def test_a_checkout_opened_before_the_price_was_replaced_still_buys_the_plan(client, make_user, fake, db_session):
+    user = make_user()
+    assert client.post(f"{BILLING}/checkout", json={"tier": "pro"}, headers=user["headers"]).status_code == 200
+    params = next(args for section, verb, args, _ in fake.calls if (section, verb) == ("sessions", "create"))
+    db_session.get(Plan, "pro").stripe_price_id = "price_pro_2"
+    db_session.commit()
+    fake.subscriptions["sub_1"] = _subscription(metadata=params["subscription_data"]["metadata"])
+    _send(client, "customer.subscription.created", {"id": "sub_1"})
+    assert _account(db_session, user).tier == "pro"
+
+
+def test_a_checkout_does_not_vouch_for_a_price_it_did_not_sell(client, make_user, fake, db_session):
+    user = make_user()
+    assert client.post(f"{BILLING}/checkout", json={"tier": "pro"}, headers=user["headers"]).status_code == 200
+    params = next(args for section, verb, args, _ in fake.calls if (section, verb) == ("sessions", "create"))
+    metadata = params["subscription_data"]["metadata"]
+    fake.subscriptions["sub_1"] = _subscription(price="price_unknown", metadata=metadata)
+    _send(client, "customer.subscription.updated", {"id": "sub_1"})
+    assert _account(db_session, user).tier == "free"
+
+
 def test_a_subscription_for_someone_unknown_changes_nothing(client, make_user, fake, db_session):
     user = make_user()
     fake.subscriptions["sub_9"] = _subscription(sub_id="sub_9", customer="cus_other")

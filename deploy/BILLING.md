@@ -20,6 +20,9 @@ reach the gateway, so payments stay off and the gateway says so when it starts.
 - **The plan follows the subscription.** It stays while the subscription is
   `active`, `trialing` or `past_due` (Stripe is still retrying a failed card).
   When the subscription ends, the account goes back to the free plan.
+- **Changing a price.** The amount of a Stripe price is fixed, so a new amount
+  means a new price id on the plan. Subscribers on the old price keep the plan
+  until their subscription ends.
 - **Staff assignments stay.** A plan given from the admin console is left alone
   when an old subscription ends.
 - **Deleting an account.** Asking to delete it stops the renewal, and the
