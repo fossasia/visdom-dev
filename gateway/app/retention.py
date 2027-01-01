@@ -62,7 +62,7 @@ from app import email as outbound
 from app.admin.activity import RETIRE_PATH, admin_call, instance_addresses
 from app.config import settings
 from app.database import SessionLocal, engine
-from app.models import Plan, User, Workspace, utcnow
+from app.models import Plan, PlatformSwitch, User, Workspace, utcnow
 
 logger = logging.getLogger("visdom.retention")
 
@@ -116,6 +116,38 @@ def sweepable(db: Session) -> list[Workspace]:
     )
 
 
+def unchanged(db: Session, workspace, days) -> bool:
+    """Whether the workspace still has the owner, window and notice it was read with.
+
+    Everything the window depends on is locked, and stays locked until the
+    caller ends the transaction: the bypass switch for everyone, the owner's
+    account (plan and personal bypass), then the workspace row (owner and
+    notice). A change in progress either finishes before this reads or waits
+    until the caller commits. The workspace lock is taken without waiting,
+    because ``transfer_ownership`` locks the workspace first and then an
+    account, so waiting here while holding the owner's lock could deadlock. A
+    workspace that is locked, suspended or trashed is skipped for this pass.
+    """
+    db.query(PlatformSwitch).filter(PlatformSwitch.name == bypass.EVERYONE).with_for_update(
+        read=True
+    ).first()
+    if workspace.created_by is not None:
+        db.query(User).filter(User.id == workspace.created_by).populate_existing().with_for_update().first()
+    current = (
+        db.query(Workspace)
+        .filter(Workspace.id == workspace.id)
+        .populate_existing()
+        .with_for_update(skip_locked=True)
+        .first()
+    )
+    if current is None or not current.is_active or current.trashed_at is not None:
+        return False
+    if current.created_by != workspace.created_by:
+        return False
+    if (current.retention_notice or {}) != (workspace.retention_notice or {}):
+        return False
+    return window_for(db, current) == days
+
 def ask_instance(address: str, workspace_id, days, dry_run: bool, timeout: float) -> dict | None:
     """One instance's answer about one workspace, or None if it did not give one."""
     body = json.dumps(
@@ -137,7 +169,13 @@ def _holder(answers: list[tuple[str, dict]]) -> str | None:
 
 
 def sweep_workspace(
-    workspace: Workspace, days, enforce: bool, ask=ask_instance, timeout=None, unnoticed=None
+    workspace: Workspace,
+    days,
+    enforce: bool,
+    ask=ask_instance,
+    timeout=None,
+    unnoticed=None,
+    db=None,
 ) -> dict:
     """Report, and optionally remove, one workspace's expired environments.
 
@@ -145,6 +183,10 @@ def sweep_workspace(
     not had their notice. The instance call removes everything past the window
     at once, so when that list is not empty nothing is removed this pass and
     the result names them under ``held``.
+
+    ``db``, when given, is used to recheck the owner, plan and bypass under row
+    locks that stay held until the removal call returns; if anything changed,
+    the workspace is skipped for this pass.
     """
     timeout = settings.RETENTION_TIMEOUT if timeout is None else timeout
     addresses = instance_addresses()
@@ -176,7 +218,19 @@ def sweep_workspace(
     if target is None:
         logger.warning("retention: %s skipped, an instance did not answer", workspace.slug)
         return result
-    done = ask(target, workspace.id, days, False, timeout)
+    if db is None:
+        done = ask(target, workspace.id, days, False, timeout)
+    else:
+        # The locks taken by unchanged() are held across the removal call, so a
+        # plan, bypass or owner change waits for it instead of slipping in
+        # between the check and the removal. Always end the transaction.
+        try:
+            if not unchanged(db, workspace, days):
+                logger.info("retention: %s skipped, it changed during the sweep", workspace.slug)
+                return result
+            done = ask(target, workspace.id, days, False, timeout)
+        finally:
+            db.commit()
     result["removed"] = (done or {}).get("removed", 0)
     return result
 
@@ -207,6 +261,7 @@ def sweep(db: Session, enforce: bool | None = None, ask=ask_instance) -> dict:
                     SimpleNamespace(
                         id=workspace.id,
                         slug=workspace.slug,
+                        created_by=workspace.created_by,
                         retention_notice=dict(workspace.retention_notice or {}),
                     ),
                     days,
@@ -219,7 +274,12 @@ def sweep(db: Session, enforce: bool | None = None, ask=ask_instance) -> dict:
         summary["visited"] += 1
         notice = workspace.retention_notice
         result = sweep_workspace(
-            workspace, days, enforce, ask=ask, unnoticed=lambda envs, notice=notice: unnoticed(notice, envs, now)
+            workspace,
+            days,
+            enforce,
+            ask=ask,
+            unnoticed=lambda envs, notice=notice: unnoticed(notice, envs, now),
+            db=db,
         )
         if not result["expired"]:
             continue

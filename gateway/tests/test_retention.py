@@ -11,9 +11,10 @@ import datetime
 import uuid
 
 import pytest
+from sqlalchemy import event
 
-from app import retention
-from app.models import Plan, User, Workspace, utcnow
+from app import retention, retention_reset
+from app.models import Plan, PlatformSwitch, User, Workspace, utcnow
 
 
 @pytest.fixture
@@ -164,6 +165,80 @@ def test_a_dormant_looking_workspace_waits_when_an_instance_is_silent(db_session
 
     assert summary["removed"] == 0
     assert all(dry_run for _address, dry_run in asked)
+
+
+def test_a_plan_change_during_the_sweep_stops_the_removal(db_session, instances):
+    owner = _owner(db_session, "free")
+    _workspace(db_session, owner, slug="upgraded")
+    asked = Recorder(loaded_at="visdom-2:8097")
+
+    def upgrade_then_answer(address, workspace_id, days, dry_run, timeout):
+        if not asked.calls:
+            owner.tier = "pro"
+            db_session.commit()
+        return asked(address, workspace_id, days, dry_run, timeout)
+
+    summary = retention.sweep(db_session, enforce=True, ask=upgrade_then_answer)
+
+    dry_runs = [call for call in asked.calls if call["dry_run"]]
+    removals = [call for call in asked.calls if not call["dry_run"]]
+    assert len(dry_runs) == 2
+    assert summary["with_expired"] == 1
+    assert removals == []
+    assert summary["removed"] == 0
+
+
+def test_an_ownership_transfer_during_the_sweep_stops_the_removal(db_session, instances):
+    owner = _owner(db_session, "free")
+    heir = _owner(db_session, "free")
+    workspace = _workspace(db_session, owner, slug="handed-over")
+    asked = Recorder(loaded_at="visdom-2:8097")
+
+    def transfer_then_answer(address, workspace_id, days, dry_run, timeout):
+        if not asked.calls:
+            workspace.created_by = heir.id
+            db_session.commit()
+        return asked(address, workspace_id, days, dry_run, timeout)
+
+    summary = retention.sweep(db_session, enforce=True, ask=transfer_then_answer)
+
+    dry_runs = [call for call in asked.calls if call["dry_run"]]
+    removals = [call for call in asked.calls if not call["dry_run"]]
+    assert len(dry_runs) == 2
+    assert summary["with_expired"] == 1
+    assert removals == []
+    assert summary["removed"] == 0
+
+def test_the_locks_are_held_until_the_removal_returns(db_session, instances):
+    """SQLite ignores row locks, so this checks that the transaction holding
+    them is still open when the instance is told to remove, and that the
+    switch, owner and workspace rows were all locked before that."""
+    _workspace(db_session, _owner(db_session, "free"), slug="locked")
+    asked = Recorder(loaded_at="visdom-2:8097")
+    locked = []
+    open_at_removal = []
+    locked_at_removal = []
+
+    def spy(state):
+        if state.is_select and state.statement._for_update_arg is not None:
+            locked.append(state.statement.column_descriptions[0]["entity"])
+
+    def answer(address, workspace_id, days, dry_run, timeout):
+        if not dry_run:
+            open_at_removal.append(db_session.in_transaction())
+            locked_at_removal.extend(locked)
+        return asked(address, workspace_id, days, dry_run, timeout)
+
+    event.listen(db_session, "do_orm_execute", spy)
+    try:
+        summary = retention.sweep(db_session, enforce=True, ask=answer)
+    finally:
+        event.remove(db_session, "do_orm_execute", spy)
+
+    assert summary["removed"] == 1
+    assert open_at_removal == [True]
+    assert {PlatformSwitch, User, Workspace} <= set(locked_at_removal)
+    assert not db_session.in_transaction()
 
 
 @pytest.fixture
@@ -908,3 +983,25 @@ def test_a_plan_change_during_delivery_is_not_stamped_as_already_warned(
     assert retention.warn_owners(db_session, ask=Recorder(), now=NOW) == 0
     db_session.refresh(workspace)
     assert workspace.retention_warned_at is None
+
+def test_a_notice_cleared_during_the_sweep_stops_the_removal(db_session, instances, rules, mailbox):
+    """A plan change to the same window clears the notice but not the window."""
+    rules(enforce=True, warn=3)
+    workspace = _workspace(db_session, _owner(db_session, "free"), slug="reset")
+    _noticed(db_session, workspace, days_ago=10, envs=["january"])
+    asked = Recorder(loaded_at="visdom-2:8097")
+
+    def reset_then_answer(address, workspace_id, days, dry_run, timeout):
+        if not asked.calls:
+            retention_reset.clear(workspace)
+            db_session.commit()
+        return asked(address, workspace_id, days, dry_run, timeout)
+
+    summary = retention.sweep(db_session, enforce=True, ask=reset_then_answer)
+
+    dry_runs = [call for call in asked.calls if call["dry_run"]]
+    removals = [call for call in asked.calls if not call["dry_run"]]
+    assert len(dry_runs) == 2
+    assert summary["with_expired"] == 1
+    assert removals == []
+    assert summary["removed"] == 0
