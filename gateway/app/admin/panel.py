@@ -19,7 +19,8 @@ from urllib.parse import urlencode, urlsplit
 import wtforms
 from sqladmin import Admin, BaseView, ModelView, expose
 from sqladmin.authentication import AuthenticationBackend
-from sqlalchemy import func, or_
+from sqladmin.pagination import Pagination
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload, object_session
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
@@ -28,6 +29,7 @@ from starlette.responses import RedirectResponse, Response
 from app import account_deletion, billing, bypass, payments
 from app import email as outbound
 from app.admin import activity, janitor, leftovers, permissions, roles, wording
+from app.admin.account_list import PLAN_CHOICES, AccountFilters, account_date, search_accounts
 from app.admin.audit import StaffAuditBackend, remember
 from app.admin.identity import STAFF_SESSION_COOKIE, active_staff, lock_confirmed_user, lock_user
 from app.admin.limit_boxes import FeatureLines, LimitsField
@@ -241,19 +243,37 @@ class UserAdmin(ChangeableView, model=User):
         User.created_at,
         User.last_login_at,
     ]
-    column_labels = {User.bypass_limits: "Limits bypassed", User.trashed_at: "In trash since"}
+    list_template = "sqladmin/users.html"
+    column_labels = {
+        User.email: "Email",
+        User.username: "Username",
+        User.tier: "Plan",
+        User.bypass_limits: "Limits bypassed",
+        User.is_active: "Active",
+        User.trashed_at: "In trash since",
+        User.created_at: "Joined",
+        User.last_login_at: "Last signed in",
+    }
     column_searchable_list = [User.email, User.username]
     column_sortable_list = [
         User.email,
+        User.username,
         User.tier,
         User.created_at,
         User.last_login_at,
     ]
     column_default_sort = (User.created_at, True)
     column_details_exclude_list = [User.password_hash]
+    column_formatters_detail = {
+        User.created_at: lambda row, _: account_date(row.created_at, utcnow().date()),
+        User.last_login_at: lambda row, _: account_date(row.last_login_at, utcnow().date(), "Never"),
+    }
     column_formatters = {
-        User.created_at: _to_the_minute("created_at"),
-        User.last_login_at: _to_the_minute("last_login_at", "never"),
+        User.tier: lambda row, _: row.tier or "No plan",
+        User.created_at: lambda row, _, request: account_date(row.created_at, request.state.accounts.today),
+        User.last_login_at: lambda row, _, request: account_date(
+            row.last_login_at, request.state.accounts.today, "Never"
+        ),
         User.trashed_at: _to_the_minute("trashed_at"),
         User.bypass_limits: lambda model, _attr: "bypassed" if model.bypass_limits else "",
     }
@@ -279,6 +299,20 @@ class UserAdmin(ChangeableView, model=User):
             ],
         },
     }
+
+    def list_query(self, request):
+        filters = AccountFilters(request.query_params, "users", utcnow().date())
+        request.state.accounts = filters
+        return filters.apply(super().list_query(request))
+
+    def search_query(self, stmt, term):
+        return search_accounts(stmt, term)
+
+    def sort_query(self, stmt, request):
+        return request.state.accounts.order(stmt)
+
+    async def list_context(self, request):
+        return {"filters": request.state.accounts, "plans": await self._run_query(PLAN_CHOICES)}
 
     async def scaffold_form(self, rules=None):
         """Make the password field optional, which its column cannot say.
@@ -1415,69 +1449,73 @@ class AccountTrashView(BaseView):
         if not self._allowed(request):
             return Response("Forbidden", status_code=403)
 
-        search = (request.query_params.get("q") or "").strip()
+        today = utcnow().date()
+        accounts = AccountFilters(request.query_params, "accounts", today)
+        trash = AccountFilters(request.query_params, "trash", today)
         if request.method == "POST":
             if not _same_origin(request):
                 return Response("Forbidden", status_code=403)
             form = await request.form()
             kind, message = await asyncio.to_thread(self._act, request, form)
-            kept = {"q": search} if search else {}
-            query = urlencode({**kept, "notice": message, "notice_kind": kind})
+            query = urlencode({**accounts.query, "notice": message, "notice_kind": kind})
             return RedirectResponse(request.url.replace(query=query), status_code=303)
 
-        db = SessionLocal()
-        try:
-            listed = db.query(User).filter(User.trashed_at.is_(None), User.plot_removal_started_at.is_(None))
-            if search:
-                wanted = search.lower()
-                listed = listed.filter(
-                    or_(
-                        func.lower(User.email).contains(wanted, autoescape=True),
-                        func.lower(User.username).contains(wanted, autoescape=True),
-                    )
-                )
-            matching = listed.count()
-            accounts = [
-                {
-                    "id": str(user.id),
-                    "email": user.email,
-                    "username": user.username,
-                    "plan": user.tier or "none",
-                    "joined": user.created_at.strftime("%Y-%m-%d") if user.created_at else "",
-                    "last_seen": user.last_login_at.strftime("%Y-%m-%d") if user.last_login_at else "never",
-                }
-                for user in listed.order_by(User.email).limit(self.PICK_LIMIT).all()
-            ]
-            trashed = []
-            for user in db.query(User).filter(User.trashed_at.isnot(None)).order_by(User.trashed_at.desc()).all():
-                state = account_deletion.standing(db, user)
-                trashed.append(
-                    {
-                        "id": str(user.id),
-                        "email": user.email,
-                        "when": user.trashed_at.strftime("%Y-%m-%d %H:%M"),
-                        "by": user.trashed_by or "unknown",
-                        "removal_started": user.plot_removal_started_at is not None,
-                        "deletion_pending": user.deletion_requested_at is not None,
-                        "deletion_due": account_deletion.final(user, user.trashed_at),
-                        "goes_with": [ws.slug for ws in state["leaving_with"]],
-                        "blocked_by": [ws.slug for ws, _ in state["blockers"]],
-                    }
-                )
-        finally:
-            db.close()
+        may_trash = permissions.has(request, permissions.TRASH_ACCOUNTS)
+        context = await asyncio.to_thread(self._lists, accounts, trash, may_trash)
         return await self.templates.TemplateResponse(
             request,
             "sqladmin/account_trash.html",
             {
-                "accounts": accounts,
-                "matching": matching,
-                "search": search,
-                "trashed": trashed,
-                "may_trash": permissions.has(request, permissions.TRASH_ACCOUNTS),
+                **context,
+                "may_trash": may_trash,
                 "may_delete": permissions.has(request, permissions.DELETE_ACCOUNTS),
             },
         )
+
+    def _lists(self, accounts, trash, may_trash):
+        with SessionLocal() as db:
+            plans = db.scalars(PLAN_CHOICES).all()
+            staff_ids = set(db.scalars(select(AdminUser.user_id).where(AdminUser.is_active.is_(True))))
+            tables = []
+            for filters in ([trash, accounts] if may_trash else [trash]):
+                in_trash = filters.section == "trash"
+                listed = db.query(User)
+                if in_trash:
+                    listed = listed.filter(User.trashed_at.isnot(None))
+                else:
+                    listed = listed.filter(User.trashed_at.is_(None), User.plot_removal_started_at.is_(None))
+                if filters.search:
+                    listed = search_accounts(listed, filters.search)
+                listed = filters.apply(listed)
+                count = listed.count()
+                page = filters.page(count, self.PICK_LIMIT)
+                rows = filters.order(listed).offset((page - 1) * self.PICK_LIMIT).limit(self.PICK_LIMIT).all()
+                items = []
+                for user in rows:
+                    item = {
+                        "id": str(user.id),
+                        "email": user.email,
+                        "username": user.username,
+                        "plan": user.tier or "No plan",
+                        "joined": account_date(user.created_at, filters.today),
+                        "last_seen": account_date(user.last_login_at, filters.today, "Never"),
+                        "staff": user.id in staff_ids,
+                    }
+                    if in_trash:
+                        state = account_deletion.standing(db, user)
+                        item.update(
+                            when=user.trashed_at.strftime("%Y-%m-%d %H:%M"),
+                            by=user.trashed_by or "unknown",
+                            removal_started=user.plot_removal_started_at is not None,
+                            deletion_pending=user.deletion_requested_at is not None,
+                            deletion_due=account_deletion.final(user, user.trashed_at),
+                            goes_with=[ws.slug for ws in state["leaving_with"]],
+                            review=account_deletion.removal_review(user, state["leaving_with"]),
+                            blocked_by=[ws.slug for ws, _ in state["blockers"]],
+                        )
+                    items.append(item)
+                tables.append((filters, Pagination(rows=items, page=page, page_size=self.PICK_LIMIT, count=count)))
+            return {"plans": plans, "tables": tables}
 
     def _act(self, request: Request, form):
         intent = str(form.get("intent") or "")
@@ -1497,7 +1535,7 @@ class AccountTrashView(BaseView):
         if intent == "delete":
             if not permissions.has(request, permissions.DELETE_ACCOUNTS):
                 return "error", "You have not been given permission to delete accounts for good."
-            return self._delete(request, picked)
+            return self._delete(request, picked, form)
         return "error", "Nothing was changed."
 
     @staticmethod
@@ -1559,7 +1597,7 @@ class AccountTrashView(BaseView):
             return "info", "None of those accounts was in the trash."
         return "success", f"Restored {self._counted(len(back))}."
 
-    def _delete(self, request: Request, picked):
+    def _delete(self, request: Request, picked, form):
         """Remove accounts that are already in the trash, one at a time.
 
         One account being refused does not stop the rest, and the message names
@@ -1577,10 +1615,14 @@ class AccountTrashView(BaseView):
                 email = user.email
                 try:
                     result = account_deletion.remove(
-                        db, user, "deleted from the trash by staff", staff_id, staff_email
+                        db, user, "deleted from the trash by staff", staff_id, staff_email,
+                        reviewed=str(form.get(f"review_{user_id}", "")),
                     )
                     if result is not None:
                         gone += 1
+                except account_deletion.ReviewChanged:
+                    db.rollback()
+                    stayed.append(f"{email}: the deletion review is missing or out of date, please review again")
                 except account_deletion.ActiveStaff:
                     db.rollback()
                     stayed.append(f"{email} still has staff access")
@@ -1612,7 +1654,7 @@ class PermissionsView(BaseView):
     """
 
     name = "Permissions"
-    icon = "fa-solid fa-key"
+    icon = "fa-solid fa-user-lock"
     category = "People"
     category_icon = "fa-solid fa-users"
 

@@ -85,6 +85,15 @@ class User(Base):
 
     __table_args__ = (
         Index("ix_users_username_lower", func.lower(username), unique=True),
+        Index("ix_users_tier_id", tier, id),
+        # Match the staff lists' newest-first ordering and stable page boundaries.
+        # SQLite does not support NULLS LAST in index definitions.
+        Index("ix_users_created_at_id", created_at.desc().nulls_last(), id).ddl_if(dialect="postgresql"),
+        Index("ix_users_last_login_at_id", last_login_at.desc().nulls_last(), id).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_users_trashed_at_id", trashed_at.desc().nulls_last(), id,
+            postgresql_where=trashed_at.isnot(None),
+        ).ddl_if(dialect="postgresql"),
     )
 
     api_keys = relationship("APIKey", back_populates="owner", cascade="all, delete-orphan")

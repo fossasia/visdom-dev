@@ -44,8 +44,8 @@ describe('Login', () => {
 
   const submitLogin = async (email, password = 'password123') => {
     const user = userEvent.setup();
-    await user.type(screen.getByPlaceholderText('you@example.com'), email);
-    await user.type(screen.getByPlaceholderText('••••••••'), password);
+    await user.type(screen.getByLabelText('Email Address'), email);
+    await user.type(screen.getByLabelText('Password'), password);
     await user.click(screen.getByRole('button', { name: 'Sign In' }));
   };
 
@@ -65,8 +65,8 @@ describe('Login', () => {
     mocks.auth = { loading: true };
     const user = userEvent.setup();
     renderLogin();
-    await user.type(screen.getByPlaceholderText('you@example.com'), 'staff@example.com');
-    const password = screen.getByPlaceholderText('••••••••');
+    await user.type(screen.getByLabelText('Email Address'), 'staff@example.com');
+    const password = screen.getByLabelText('Password');
     await user.type(password, 'password123{Enter}');
     fireEvent.submit(password.form);
 
@@ -125,6 +125,7 @@ describe('Login', () => {
     renderLogin('/reset-password#token=reset-link');
 
     const password = screen.getByLabelText('New Password');
+    expect(password).toHaveAccessibleDescription(/6 characters.*12.*staff/i);
     const confirm = screen.getByLabelText('Confirm Password');
     const save = screen.getByRole('button', { name: 'Set new password' });
     await user.type(password, 'a'.repeat(11));
