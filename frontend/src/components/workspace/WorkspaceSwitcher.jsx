@@ -7,7 +7,9 @@ import { parseApiError } from '../../utils/helpers';
 import { useToast } from '../toast/useToast';
 import SelectWorkspaceModal from './SelectWorkspaceModal';
 
-const WorkspaceSwitcher = ({ workspaces, activeWorkspace, onSwitch, onCreated, onWorkspaceUpdated }) => {
+const WorkspaceSwitcher = ({
+  workspaces, activeWorkspace, isLoading, loadError, onRetry, onSwitch, onCreated, onWorkspaceUpdated,
+}) => {
   const [showSelect, setShowSelect] = useState(false);
   const [starringIds, setStarringIds] = useState({});
   const pendingStarIdsRef = useRef(new Set());
@@ -47,6 +49,9 @@ const WorkspaceSwitcher = ({ workspaces, activeWorkspace, onSwitch, onCreated, o
         <SelectWorkspaceModal
           workspaces={workspaces}
           activeWorkspace={activeWorkspace}
+          isLoading={isLoading}
+          loadError={loadError}
+          onRetry={onRetry}
           onClose={() => setShowSelect(false)}
           onSwitch={onSwitch}
           onCreated={onCreated}
