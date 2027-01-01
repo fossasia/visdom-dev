@@ -350,6 +350,147 @@ def test_role_update_requires_active_membership(client, make_user, make_workspac
     assert changed.status_code == 400
 
 
+def _before_workspace_lock(monkeypatch, concurrent_change):
+    """Commit another request's change just before the role update takes the workspace lock."""
+    from sqlalchemy.orm import Query
+
+    from app.models import Workspace
+
+    original_with_for_update = Query.with_for_update
+    calls = []
+
+    def change_then_lock(query, *args, **kwargs):
+        if not calls and query.column_descriptions[0]["entity"] is Workspace:
+            calls.append("workspace")
+            concurrent_change(query.session)
+            query.session.commit()
+        return original_with_for_update(query, *args, **kwargs)
+
+    monkeypatch.setattr(Query, "with_for_update", change_then_lock)
+    return calls
+
+
+def test_role_update_returns_not_found_if_removal_wins_workspace_lock(
+    client, make_user, make_workspace, add_member, monkeypatch
+):
+    from app.models import Membership
+
+    owner = make_user()
+    member = make_user()
+    workspace = make_workspace(owner)
+    add_member(owner, workspace, member)
+
+    def remove_member(db):
+        db.query(Membership).filter_by(
+            user_id=uuid.UUID(member["id"]), workspace_id=uuid.UUID(workspace["id"])
+        ).delete(synchronize_session=False)
+
+    locked = _before_workspace_lock(monkeypatch, remove_member)
+    changed = client.put(
+        f"{WORKSPACES}/{workspace['id']}/members/{member['id']}",
+        json={"role": "viewer"},
+        headers=owner["headers"],
+    )
+
+    assert locked == ["workspace"]
+    assert changed.status_code == 404
+    assert changed.json()["detail"] == "Member not found in this workspace."
+
+
+def test_role_update_keeps_new_owner_admin_if_transfer_wins_workspace_lock(
+    client, make_user, make_workspace, add_member, db_session, monkeypatch
+):
+    from app.models import Membership, Workspace
+
+    owner = make_user()
+    new_owner = make_user()
+    workspace = make_workspace(owner)
+    add_member(owner, workspace, new_owner)
+    workspace_id = uuid.UUID(workspace["id"])
+    new_owner_id = uuid.UUID(new_owner["id"])
+    db_session.expire_on_commit = False
+
+    def transfer_ownership(db):
+        db.query(Membership).filter_by(user_id=new_owner_id, workspace_id=workspace_id).update(
+            {"role": "admin"}, synchronize_session=False
+        )
+        db.query(Workspace).filter_by(id=workspace_id).update(
+            {"created_by": new_owner_id}, synchronize_session=False
+        )
+
+    locked = _before_workspace_lock(monkeypatch, transfer_ownership)
+    changed = client.put(
+        f"{WORKSPACES}/{workspace['id']}/members/{new_owner['id']}",
+        json={"role": "viewer"},
+        headers=owner["headers"],
+    )
+
+    assert locked == ["workspace"]
+    assert changed.status_code == 403
+    assert changed.json()["detail"] == "The workspace owner's role cannot be changed."
+    role = db_session.query(Membership.role).filter_by(user_id=new_owner_id, workspace_id=workspace_id).scalar()
+    assert role == "admin"
+
+
+def test_role_update_rechecks_admin_access_after_lock(
+    client, make_user, make_workspace, add_member, db_session, monkeypatch
+):
+    from app.models import Membership
+
+    owner = make_user()
+    admin = make_user()
+    member = make_user()
+    workspace = make_workspace(owner)
+    add_member(owner, workspace, admin, role="admin")
+    add_member(owner, workspace, member)
+    db_session.expire_on_commit = False
+
+    def demote_admin(db):
+        db.query(Membership).filter_by(
+            user_id=uuid.UUID(admin["id"]), workspace_id=uuid.UUID(workspace["id"])
+        ).update({"role": "member"}, synchronize_session=False)
+
+    locked = _before_workspace_lock(monkeypatch, demote_admin)
+    changed = client.put(
+        f"{WORKSPACES}/{workspace['id']}/members/{member['id']}",
+        json={"role": "admin"},
+        headers=admin["headers"],
+    )
+
+    assert locked == ["workspace"]
+    assert changed.status_code == 403
+    assert changed.json()["detail"] == "Only workspace admins can perform this action."
+
+
+def test_role_update_succeeds_if_member_is_removed_after_commit(
+    client, make_user, make_workspace, add_member, db_session, monkeypatch
+):
+    from app.models import Membership
+
+    owner = make_user()
+    member = make_user()
+    workspace = make_workspace(owner)
+    add_member(owner, workspace, member)
+    original_commit = db_session.commit
+
+    def commit_then_remove():
+        original_commit()
+        db_session.query(Membership).filter_by(
+            user_id=uuid.UUID(member["id"]), workspace_id=uuid.UUID(workspace["id"])
+        ).delete(synchronize_session=False)
+        original_commit()
+
+    monkeypatch.setattr(db_session, "commit", commit_then_remove)
+    changed = client.put(
+        f"{WORKSPACES}/{workspace['id']}/members/{member['id']}",
+        json={"role": "viewer"},
+        headers=owner["headers"],
+    )
+
+    assert changed.status_code == 200
+    assert changed.json()["role"] == "viewer"
+
+
 def test_remove_member_rules(client, make_user, make_workspace, add_member):
     owner = make_user()
     member = make_user()

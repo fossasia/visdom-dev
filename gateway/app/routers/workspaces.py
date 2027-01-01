@@ -377,9 +377,17 @@ def update_member_role(
             detail="You cannot change your own role.",
         )
 
-    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    workspace = (
+        db.query(Workspace)
+        .filter(Workspace.id == workspace_id)
+        .with_for_update(key_share=True)
+        .populate_existing()
+        .first()
+    )
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
+
+    _require_admin(db, workspace_id, current_user.id)
     if workspace.created_by == user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -396,9 +404,10 @@ def update_member_role(
         )
 
     membership.role = role_update.role
+    db.flush()
+    response = _to_member_response(membership)
     db.commit()
-    db.refresh(membership)
-    return _to_member_response(membership)
+    return response
 
 
 @router.post("/{workspace_id}/owner", response_model=MyWorkspaceResponse)
