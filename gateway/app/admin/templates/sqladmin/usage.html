@@ -2,7 +2,7 @@
 
 {% block content_header %}
 <h1 class="ap-page-title">Usage</h1>
-<div class="ap-page-subtitle">What every workspace used since {{ report.since.strftime("%-d %B") }}, and how busy the machine is right now.</div>
+<div class="ap-page-subtitle">What every workspace used since {{ report.since.day }} {{ report.since.strftime("%B") }}, and how busy the machine is right now.</div>
 {% endblock %}
 
 {% block content %}
