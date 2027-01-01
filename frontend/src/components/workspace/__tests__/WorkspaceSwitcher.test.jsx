@@ -58,6 +58,21 @@ describe('WorkspaceSwitcher', () => {
     sessionStorage.clear();
   });
 
+  it('identifies the workspace picker as a dialog and reflects its open state on the trigger', async () => {
+    const user = userEvent.setup();
+    render(<SwitcherHarness />);
+
+    const trigger = screen.getByRole('button', { name: 'Alpha Team' });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('preserves pending star state across closing and reopening the picker and blocks duplicate saves', async () => {
     const user = userEvent.setup();
     let resolvePatch;
