@@ -34,6 +34,9 @@ const SECTIONS = [
 const SelectWorkspaceModal = ({
   workspaces,
   activeWorkspace,
+  isLoading,
+  loadError,
+  onRetry,
   onClose,
   onSwitch,
   onCreated,
@@ -77,7 +80,7 @@ const SelectWorkspaceModal = ({
 
   return (
     <ModalPortal onClose={onClose} wide>
-      <div className="gc-modal-header">
+      <div className="gc-modal-header gc-workspace-picker-header">
         <span className="gc-modal-title">Select a workspace</span>
         <div className="gc-flex-row-center">
           <button type="button" className="gc-btn gc-btn-primary" onClick={() => setShowCreateModal(true)}>
@@ -90,7 +93,7 @@ const SelectWorkspaceModal = ({
         </div>
       </div>
 
-      <div className="gc-mb-lg relative">
+      <div className="gc-mb-lg gc-workspace-search">
         <Search
           size={14}
           className="gc-absolute-search-icon"
@@ -119,7 +122,16 @@ const SelectWorkspaceModal = ({
       </div>
 
       <div className="gc-ws-select-list">
-        {filtered.length === 0 ? (
+        {isLoading && (
+          <div className="gc-empty gc-border-none" role="status">Loading workspaces...</div>
+        )}
+        {!isLoading && loadError && (
+          <div className="gc-form-error gc-flex-row-center" role="alert">
+            <span>{loadError}</span>
+            <button className="gc-btn" onClick={onRetry} type="button">Retry</button>
+          </div>
+        )}
+        {filtered.length === 0 && !isLoading && !loadError ? (
           <div className="gc-empty gc-border-none">
             {workspaces.length === 0
               ? "You don't belong to any workspaces yet."
@@ -165,7 +177,7 @@ const SelectWorkspaceModal = ({
                     title={ws.starred ? 'Unstar workspace' : 'Star workspace'}
                     className={`gc-ws-select-star ${ws.starred ? 'gc-text-star-active' : 'gc-text-star-inactive'}`}
                   >
-                    <Star size={15} fill={ws.starred ? '#f59e0b' : 'none'} aria-hidden="true" />
+                    <Star size={15} fill={ws.starred ? 'var(--vis-warning)' : 'none'} aria-hidden="true" />
                   </button>
                   {isActive && <Check size={15} className="gc-text-blue" aria-hidden="true" />}
                 </div>

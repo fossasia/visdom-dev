@@ -1,7 +1,8 @@
 /* Copyright 2017-present, The Visdom Authors */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth, api } from '../context/AuthContext';
-import { Building2, CreditCard, Gauge, Key, LineChart, Link2, LogOut, User, Users } from 'lucide-react';
+import { CreditCard, Gauge, Key, Layers, LineChart, Link2, LogOut, Shield, User, Users } from 'lucide-react';
+import DashboardSidebar from '../components/DashboardSidebar';
 import WorkspaceSwitcher from '../components/workspace/WorkspaceSwitcher';
 import WorkspaceSettingsTab from '../components/workspace/WorkspaceSettingsTab';
 import MembersTab from '../components/workspace/MembersTab';
@@ -20,7 +21,7 @@ import { parseApiError } from '../utils/helpers';
 import usePageTitle from '../hooks/usePageTitle';
 
 const TABS = [
-  { id: 'workspaces', label: 'Workspaces', icon: Building2 },
+  { id: 'workspaces', label: 'Workspaces', icon: Layers },
   { id: 'members', label: 'Members', icon: Users },
   { id: 'keys', label: 'Keys & API', icon: Key },
   { id: 'shared', label: 'Shared Links', icon: Link2 },
@@ -191,24 +192,22 @@ fetchWorkspaces();
 
   const needsWorkspace = WORKSPACE_SCOPED_TABS.has(activeTab) && !activeWorkspace;
   const canVisualize = Boolean(activeWorkspace) && activeWorkspace.is_active !== false;
+  const retryWorkspaces = () => fetchWorkspaces(true);
 
   return (
     <div className="gc-shell">
-      <aside className="gc-sidebar">
-        <a href="/" className="gc-logo" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <img src="/logo.svg" alt="Visdom Logo" style={{ height: '24px', width: '24px', borderRadius: '4px' }} />
-          <span>visdom</span>
-        </a>
+      <DashboardSidebar>
 
-        {!workspacesLoading && (
-          <WorkspaceSwitcher
-            workspaces={workspaces}
-            activeWorkspace={activeWorkspace}
-            onSwitch={setActiveWorkspace}
-            onCreated={handleWorkspaceCreated}
-            onWorkspaceUpdated={handleWorkspaceUpdated}
-          />
-        )}
+        <WorkspaceSwitcher
+          workspaces={workspaces}
+          activeWorkspace={activeWorkspace}
+          isLoading={workspacesLoading}
+          loadError={workspacesError}
+          onRetry={retryWorkspaces}
+          onSwitch={setActiveWorkspace}
+          onCreated={handleWorkspaceCreated}
+          onWorkspaceUpdated={handleWorkspaceUpdated}
+        />
 
         <nav className="gc-sidebar-nav">
           {TABS.map((tab) => {
@@ -219,9 +218,10 @@ fetchWorkspaces();
                 className={`gc-tab ${activeTab === tab.id ? 'active' : ''}`}
                 onClick={() => setActiveTab(tab.id)}
                 type="button"
+                aria-current={activeTab === tab.id ? 'page' : undefined}
               >
                 <Icon size={15} />
-                {tab.label}
+                <span>{tab.label}</span>
               </button>
             );
           })}
@@ -253,16 +253,21 @@ fetchWorkspaces();
             type="button"
             title="Edit profile"
           >
-            <User size={13} />
+            <User size={15} />
             <span className="gc-sidebar-user-email">{user?.username || user?.email}</span>
           </button>
-          {user?.has_staff_access && <a className="gc-btn" href="/admin/">Switch to admin dashboard</a>}
+          {user?.has_staff_access && (
+            <a className="gc-btn" href="/admin/">
+              <Shield size={15} aria-hidden="true" />
+              <span>Switch to admin dashboard</span>
+            </a>
+          )}
           <button onClick={logout} className="gc-btn" type="button">
-            <LogOut size={13} />
-            Logout
+            <LogOut size={15} />
+            <span>Logout</span>
           </button>
         </div>
-      </aside>
+      </DashboardSidebar>
 
       {showProfileModal && <ProfileModal onClose={() => setShowProfileModal(false)} />}
 
@@ -280,7 +285,7 @@ fetchWorkspaces();
         {workspacesError && (
           <div className="gc-form-error gc-flex-row-center" role="alert">
             <span>{workspacesError}</span>
-            <button className="gc-btn" onClick={() => fetchWorkspaces(true)} type="button">
+            <button className="gc-btn" onClick={retryWorkspaces} type="button">
               Retry
             </button>
           </div>

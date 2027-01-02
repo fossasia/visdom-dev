@@ -1254,7 +1254,7 @@ def test_reserved_disk_blocks_are_neither_used_nor_available(monkeypatch, db_ses
     from app.admin import server_stats, usage_view
 
     stat = SimpleNamespace(f_blocks=100, f_bfree=40, f_bavail=20, f_frsize=1024)
-    monkeypatch.setattr(server_stats.os, "statvfs", lambda path: stat)
+    monkeypatch.setattr(server_stats.os, "statvfs", lambda path: stat, raising=False)
 
     disk = usage_view.server_report(db_session)["disk"]
     assert disk == {"total": "100 KB", "used": "60.0 KB", "free": "20.0 KB", "share": 75}
@@ -1273,7 +1273,7 @@ def test_the_disk_tile_shows_no_percentage_if_all_blocks_are_reserved(admin_clie
     from app.admin import server_stats
 
     stat = SimpleNamespace(f_blocks=10, f_bfree=10, f_bavail=0, f_frsize=1024)
-    monkeypatch.setattr(server_stats.os, "statvfs", lambda path: stat)
+    monkeypatch.setattr(server_stats.os, "statvfs", lambda path: stat, raising=False)
     page = admin_client.get("/admin/usage")
     cells = " ".join(page.text.split())
     assert '>n/a</div> <div class="ap-usage-label">Disk' in cells
@@ -1651,10 +1651,206 @@ def test_using_a_key_after_its_notice_cancels_the_notice():
     assert janitor.is_due(key, now) is False
 
 
-def _trash_post(admin_client, intent, accounts, query=""):
+def _reviewed_accounts(admin_client):
+    """Use the review values from the page the staff member actually saw."""
+    import re
+
+    page = admin_client.get("/admin/account-trash").text
+    reviews = {}
+    for row in page.split("</tr>"):
+        review = re.search(r'data-review="([^"]+)"', row)
+        if review:
+            key = re.search(r'type="checkbox" value="([^"]+)"', row).group(1)
+            reviews[f"review_{key}"] = review.group(1)
+    return reviews
+
+
+def _trash_post(admin_client, intent, accounts, query="", reviewed=None):
     """Submit the selected accounts through the staff trash form."""
     form = {"intent": intent, "row_ids": [str(a.id) for a in accounts]}
+    if intent == "delete":
+        form.update(_reviewed_accounts(admin_client) if reviewed is None else reviewed)
     return admin_client.post(f"/admin/account-trash{query}", data=form, follow_redirects=False)
+
+
+@pytest.mark.parametrize("url", ["/admin/user/list", "/admin/account-trash"])
+def test_account_dates_and_filters_share_utc_boundaries(admin_client, monkeypatch, url):
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2027, 1, 1, 0, 10, tzinfo=timezone.utc)
+    monkeypatch.setattr(panel, "utcnow", lambda: now)
+    db = admin_client.staff_db
+    ages = [*range(9), 30, 31]
+    for days in ages:
+        user = _account(db, f"day{days}@example.org")
+        user.tier = "pro"
+        user.created_at = now.replace(minute=0) - timedelta(days=days)
+        user.last_login_at = user.created_at if days != 8 else None
+    db.commit()
+
+    page = admin_client.get(url, params={"plan": "pro", "sortBy": "created_at", "sort": "desc"}).text
+    body = page.split("<tbody>")[1].split("</tbody>")[0]
+    assert 'title="2026-12-31 00:00 UTC"' in body
+    for label in ("Today", "Yesterday", *(f"{n} days ago" for n in range(2, 7)), "1 week ago"):
+        assert body.count(f">{label}</time>") == 2
+    assert ">2026-12-24</time>" in body
+    assert ">Never</td>" in body
+    assert body.index("day0@example.org") < body.index("day8@example.org")
+
+    def matches(**params):
+        page = admin_client.get(url, params={"plan": "pro", **params})
+        assert page.status_code == 200
+        return [i for i in ages if f"day{i}@example.org" in page.text]
+
+    assert matches(joined="today", last_login="today") == [0]
+    assert matches(last_login="never") == [8]
+    assert matches(joined="week") == matches(last_login="week") == list(range(8))
+    assert matches(joined="month") == [*range(9), 30]
+    assert matches(last_login="month") == [*range(8), 30]
+    assert matches(joined="older_month") == matches(last_login="older_month") == [31]
+
+
+def test_account_date_choices_and_user_details(admin_client, monkeypatch):
+    import re
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2027, 1, 15, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(panel, "utcnow", lambda: now)
+    db = admin_client.staff_db
+    user = _account(db, "recent@example.org")
+    user.created_at = now - timedelta(days=7)
+    user.last_login_at = now - timedelta(days=1)
+    db.commit()
+    details = admin_client.get(f"/admin/user/details/{user.id}").text
+    assert ">1 week ago</time>" in details and ">Yesterday</time>" in details
+    _trash_post(admin_client, "trash", [user])
+    choices = ["Today", "Within a week", "Over 30 days", "Within 30 days"]
+    for url, prefix in [("/admin/user/list", ""), ("/admin/account-trash", ""), ("/admin/account-trash", "trash_")]:
+        page = admin_client.get(url).text
+        for field in ("joined", "last_login"):
+            menu = page.split(f'<select name="{prefix}{field}"')[1].split("</select>")[0]
+            labels = re.findall(r'<option(?![^>]*hidden)[^>]*>([^<]+)</option>', menu)
+            assert labels == (["Never signed in"] if field == "last_login" else []) + choices
+        if prefix:
+            row = page.split("<tbody>")[1].split("</tbody>")[0]
+            assert ">1 week ago</time>" in row and ">Yesterday</time>" in row
+
+
+@pytest.mark.parametrize("url", ["/admin/user/list", "/admin/account-trash"])
+def test_account_lists_sort_underlying_values_with_never_last(admin_client, url):
+    from datetime import timedelta
+
+    db = admin_client.staff_db
+    early, late, never = [_account(db, f"{name}@sample.test") for name in ("first", "second", "third")]
+    early.tier = "pro"
+    late.tier = "free"
+    never.tier = "enterprise"
+    late.last_login_at = utcnow()
+    early.last_login_at = late.last_login_at - timedelta(minutes=5)
+    db.commit()
+
+    def order(field, direction):
+        search = "search" if url.endswith("/list") else "q"
+        page = admin_client.get(url, params={search: "SAMPLE.TEST", "sortBy": field, "sort": direction})
+        assert page.status_code == 200
+        body = page.text.split("<tbody>")[1].split("</tbody>")[0]
+        return sorted([early, late, never], key=lambda user: body.index(user.email))
+
+    assert order("tier", "asc") == [never, late, early]
+    assert order("tier", "desc") == [early, late, never]
+    assert order("last_login_at", "desc") == [late, early, never]
+    assert order("last_login_at", "asc") == [early, late, never]
+    for bad in ({"sortBy": "password_hash"}, {"joined": "never"}, {"last_login": "invalid"}):
+        assert admin_client.get(url, params=bad).status_code == 400
+
+
+def test_user_filters_respect_viewer_access_and_literal_search(admin_client):
+    db = admin_client.staff_db
+    viewer = create_staff(db, "viewer@example.org", "viewer")
+    _account(db, "one_two@example.org")
+    _account(db, "oneXtwo@example.org")
+    use_session(admin_client, db, viewer.email)
+    page = admin_client.get("/admin/user/list", params={"search": "ONE_T", "plan": "free"})
+    assert page.status_code == 200
+    assert 'aria-label="View one_two@example.org"' in page.text
+    assert "oneXtwo@example.org" not in page.text
+    assert "/admin/user/edit/" not in page.text
+    assert admin_client.get("/admin/account-trash").status_code == 403
+
+
+@pytest.mark.parametrize("trash", [False, True])
+def test_filter_accounts_without_a_plan(admin_client, trash):
+    db = admin_client.staff_db
+    missing = _account(db, "missing@example.org")
+    named = _account(db, "named@example.org")
+    missing.tier = None
+    named.tier = "none"
+    db.commit()
+    if trash:
+        _trash_post(admin_client, "trash", [missing, named])
+    for url, key in [("/admin/user/list", "plan"), ("/admin/account-trash", "trash_plan" if trash else "plan")]:
+        page = admin_client.get(url, params={key: "_none"}).text
+        assert 'value="_none" selected>No plan</option>' in page
+        assert "missing@example.org" in page and "named@example.org" not in page
+        named_only = admin_client.get(url, params={key: "none"}).text
+        assert "named@example.org" in named_only and "missing@example.org" not in named_only
+
+
+def test_account_trash_filters_are_independent_and_survive_post(admin_client):
+    from urllib.parse import parse_qs, urlsplit
+
+    db = admin_client.staff_db
+    one = _account(db, "before@example.org")
+    two = _account(db, "second@example.org")
+    other = _account(db, "after@example.org")
+    one.tier = two.tier = "pro"
+    two.last_login_at = utcnow()
+    db.commit()
+    _trash_post(admin_client, "trash", [one, two])
+    query = "?trash_plan=pro&trash_last_login=never&trash_sortBy=tier&q=AFTER&plan=free&sortBy=created_at"
+    page = admin_client.get("/admin/account-trash" + query).text
+    assert "before@example.org" in page and "second@example.org" not in page
+    assert "after@example.org" in page
+    assert 'name="trash_plan" value="pro"' in page
+    assert 'name="q" value="AFTER"' in page
+    assert admin_client.get("/admin/account-trash?trash_q=not-found").text.count("No accounts match") == 1
+    done = _trash_post(admin_client, "trash", [other], query=query)
+    params = parse_qs(urlsplit(done.headers["location"]).query)
+    assert params.pop("notice_kind") == ["success"]
+    params.pop("notice")
+    assert params == parse_qs(query[1:])
+
+
+def test_trash_filters_and_sorts_before_paginating(admin_client, monkeypatch):
+    monkeypatch.setattr(panel.AccountTrashView, "PICK_LIMIT", 1)
+    db = admin_client.staff_db
+    for name in ("aaa", "bbb", "ccc"):
+        _account(db, f"{name}@sample.test")
+    _account(db, "zzz@unrelated.test")
+    url = "/admin/account-trash?q=sample.test&sortBy=email&sort=desc"
+    first = admin_client.get(url).text
+    assert "ccc@sample.test" in first and "bbb@sample.test" not in first
+    assert "1 shown of 3" in " ".join(first.split())
+    second = admin_client.get(url + "&page=2").text
+    assert "bbb@sample.test" in second and "ccc@sample.test" not in second
+    assert "aaa@sample.test" in admin_client.get(url + "&page=5").text
+
+
+def test_trash_selection_respects_grants_and_protects_staff(admin_client):
+    db = admin_client.staff_db
+    member = create_staff(db, "deleter@example.org", "admin")
+    user = _account(db, "retired@example.org")
+    _trash_post(admin_client, "trash", [user])
+    page = admin_client.get("/admin/account-trash").text
+    assert 'aria-label="Select deleter@example.org" disabled' in page
+    _grant(admin_client, single=[("delete_accounts", member)])
+    use_session(admin_client, db, member.email)
+    page = admin_client.get("/admin/account-trash").text
+    assert 'data-action="delete"' in page
+    assert 'data-action="restore"' not in page and 'data-action="trash"' not in page
+    assert "notice_kind=error" in _trash_post(admin_client, "restore", [user]).headers["location"]
+    db.expire_all()
+    assert db.get(User, user.id).trashed_at is not None
 
 
 def test_trashing_locks_an_account_out_and_deletes_nothing(admin_client):
@@ -1727,6 +1923,89 @@ def test_an_account_can_only_be_deleted_from_the_trash(admin_client):
     assert "notice_kind=error" in done.headers["location"]
     db.expire_all()
     assert db.get(User, user.id) is not None
+
+
+@pytest.mark.parametrize("change", ["added", "removed", "renamed", "missing review"])
+def test_delete_requires_the_reviewed_workspace_impact(admin_client, monkeypatch, change):
+    from app import account_deletion
+    from app.models import AdminAction
+
+    db = admin_client.staff_db
+    user = _account(db, "reviewed@example.org")
+    workspace = _workspace(db, "sample")
+    membership = Membership(user_id=user.id, workspace_id=workspace.id, role="member", status="active")
+    if change != "added":
+        db.add(membership)
+    db.commit()
+    _trash_post(admin_client, "trash", [user])
+    reviewed = _reviewed_accounts(admin_client)
+    if change == "added":
+        db.add(membership)
+    elif change == "removed":
+        db.delete(membership)
+    elif change == "renamed":
+        workspace.slug = "new-name"
+    else:
+        reviewed.clear()
+    db.commit()
+
+    calls = []
+    monkeypatch.setattr(account_deletion.payments, "end_now", lambda *_: calls.append("billing"))
+    monkeypatch.setattr(account_deletion, "drop_workspace", lambda wid: calls.append(wid) or {"bytes": 0})
+    done = _trash_post(admin_client, "delete", [user], reviewed=reviewed)
+    assert "notice_kind=error" in done.headers["location"]
+    assert "review+again" in done.headers["location"]
+    assert calls == []
+    db.expire_all()
+    assert user.trashed_at and user.plot_removal_started_at is None
+    assert db.query(AdminAction).filter_by(row_id=str(user.id), action="delete").count() == 0
+    assert "notice_kind=success" in _trash_post(admin_client, "delete", [user]).headers["location"]
+
+
+def test_bulk_removal_keeps_a_workspace_that_becomes_personal(admin_client, monkeypatch):
+    from app import account_deletion
+
+    db = admin_client.staff_db
+    first = _account(db, "first@example.org")
+    second = _account(db, "second@example.org")
+    workspace = _workspace(db, "shared")
+    for user in [first, second]:
+        db.add(Membership(user_id=user.id, workspace_id=workspace.id, role="member", status="active"))
+    db.commit()
+    first_id, second_id, workspace_id = first.id, second.id, workspace.id
+    _trash_post(admin_client, "trash", [first, second])
+    monkeypatch.setattr(account_deletion, "drop_workspace", lambda _: pytest.fail("unreviewed removal"))
+    result = _trash_post(admin_client, "delete", [first, second])
+    assert "notice_kind=info" in result.headers["location"]
+    assert "review+again" in result.headers["location"]
+    db.expire_all()
+    assert db.get(User, first_id) is None
+    assert db.get(User, second_id).trashed_at is not None
+    assert db.get(Workspace, workspace_id) is not None
+
+
+def test_removal_rechecks_impact_after_relocking(admin_client, monkeypatch):
+    from app import account_deletion
+
+    db = admin_client.staff_db
+    user = _account(db, "recheck@example.org")
+    workspace = _workspace(db, "original")
+    db.add(Membership(user_id=user.id, workspace_id=workspace.id, role="admin", status="active"))
+    db.commit()
+    _trash_post(admin_client, "trash", [user])
+    commit = account_deletion._commit_removal_state
+
+    def change_after_commit(session, account):
+        commit(session, account)
+        workspace.slug = "changed"
+        db.commit()
+
+    monkeypatch.setattr(account_deletion, "_commit_removal_state", change_after_commit)
+    monkeypatch.setattr(account_deletion, "drop_workspace", lambda _: pytest.fail("unreviewed removal"))
+    result = _trash_post(admin_client, "delete", [user])
+    assert "review+again" in result.headers["location"]
+    db.expire_all()
+    assert user.plot_removal_started_at and workspace.slug == "changed"
 
 
 def test_deleting_from_the_trash_removes_the_account_and_is_recorded(admin_client, monkeypatch):

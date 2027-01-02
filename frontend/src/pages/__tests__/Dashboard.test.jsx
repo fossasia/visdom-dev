@@ -152,14 +152,14 @@ describe('Dashboard', () => {
 
     expect(screen.getByText('Loading workspaces...')).toBeInTheDocument();
     expect(screen.queryByText(/You don't have a workspace yet/i)).not.toBeInTheDocument();
-    expect(screen.queryByTestId('workspace-switcher')).not.toBeInTheDocument();
+    const switcher = screen.getByTestId('workspace-switcher');
 
     resolveWorkspaces({ data: [] });
 
     expect(
       await screen.findByText('You don\'t have a workspace yet. Use "Select workspace" in the sidebar to create your first one.')
     ).toBeInTheDocument();
-    expect(screen.getByTestId('workspace-switcher')).toBeInTheDocument();
+    expect(screen.getByTestId('workspace-switcher')).toBe(switcher);
   });
 
   it('surfaces workspace fetch errors with Retry instead of showing the empty-account message', async () => {
@@ -240,9 +240,13 @@ describe('Dashboard', () => {
 
   it('reloads workspaces when a pending invite is accepted and removes declined invites', async () => {
     const user = userEvent.setup();
-    let workspacesList = [];
+    let resolveRefresh;
+    const refresh = new Promise((resolve) => {
+      resolveRefresh = resolve;
+    });
+    let workspaces = Promise.resolve({ data: [WORKSPACE_B] });
     mocks.apiGet.mockImplementation((url) => {
-      if (url === '/workspaces') return Promise.resolve({ data: workspacesList });
+      if (url === '/workspaces') return workspaces;
       if (url === '/workspaces/invites/pending') {
         return Promise.resolve({
           data: [
@@ -258,17 +262,23 @@ describe('Dashboard', () => {
     render(<Dashboard />);
 
     expect(await screen.findByTestId('invites-banner')).toBeInTheDocument();
+    const beta = await screen.findByRole('button', { name: 'Switch to Beta' });
 
     await user.click(screen.getByRole('button', { name: 'Mock Decline ws-2' }));
     expect(screen.queryByText('Invite: Beta')).not.toBeInTheDocument();
 
-    workspacesList = [WORKSPACE_A];
+    workspaces = refresh;
     await user.click(screen.getByRole('button', { name: 'Mock Accept ws-1' }));
+    expect(beta).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Switch to Alpha' })).not.toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(screen.queryByTestId('invites-banner')).not.toBeInTheDocument();
-      expect(screen.getByTestId('settings-tab')).toHaveTextContent('Settings: Alpha');
+    await act(async () => {
+      resolveRefresh({ data: [WORKSPACE_A, WORKSPACE_B] });
     });
+
+    expect(screen.queryByTestId('invites-banner')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Switch to Alpha' })).toBeInTheDocument();
+    expect(screen.getByTestId('settings-tab')).toHaveTextContent('Settings: Beta');
   });
 
   it('supports creating, renaming, deleting workspaces, opening ProfileModal, and logging out', async () => {
