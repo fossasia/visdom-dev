@@ -134,10 +134,26 @@ def _strip_nested_blocks(body: str) -> str:
     return "".join(out)
 
 
+def _apply_rewrite(top_level_body: str, uri: str, query: str) -> str:
+    """Apply the first matching nginx `rewrite <pat> <repl> break;` preserving query args."""
+    match = re.search(r"(?m)^\s*rewrite\s+(\S+)\s+(\S+)\s+break\s*;", top_level_body)
+    if not match:
+        return f"{uri}?{query}" if query else uri
+    pattern, replacement = match.group(1), match.group(2)
+    py_repl = re.sub(r"\$(\d+)", r"\\\1", replacement)
+    rewritten, count = re.subn(pattern, py_repl, uri, count=1)
+    if not count:
+        return f"{uri}?{query}" if query else uri
+    if replacement.endswith("?"):
+        return rewritten[:-1]
+    return f"{rewritten}?{query}" if query else rewritten
+
+
 def _simulate_vis_request(config_path: Path, method: str, raw_target: str, workspace_header: str = "") -> dict:
     text = config_path.read_text(encoding="utf-8")
     maps = _parse_maps(text)
     locations = _parse_locations(text)
+    query = raw_target.split("?", 1)[1] if "?" in raw_target else ""
     uri = _normalize_nginx_uri(raw_target)
 
     env = {
@@ -152,16 +168,18 @@ def _simulate_vis_request(config_path: Path, method: str, raw_target: str, works
         env[name] = _eval_map(expr, entries, env)
 
     mod, pattern, body = _match_location(uri, locations)
+    loc_match = None
+    if mod == "~":
+        loc_match = re.search(pattern.replace("(?<", "(?P<"), uri)
+    elif mod == "~*":
+        loc_match = re.search(pattern.replace("(?<", "(?P<"), uri, re.IGNORECASE)
+
     if "deny all;" in body and "allow " not in body:
         return {"action": "deny", "status": 403, "location": (mod, pattern), "env": env}
 
     if re.search(r"if\s*\(\s*\$visdom_missing_workspace\s*\)\s*\{\s*return\s+400\b", body):
         if env["visdom_missing_workspace"] == "1":
             return {"action": "reject_missing_workspace", "status": 400, "location": (mod, pattern), "env": env}
-
-    if "rewrite ^/vis/w/[^/]+/(.*)$ /vis/$1 break;" in body:
-        assert "proxy_set_header X-Visdom-Workspace $ws_slug;" in body
-        assert env["shard_key"] not in ("", None), f"workspace route {raw_target!r} produced empty shard_key"
 
     top_level_body = _strip_nested_blocks(body)
     top_level_return = re.search(r"(?m)^\s*return\s+(\d{3})\b", top_level_body)
@@ -172,7 +190,20 @@ def _simulate_vis_request(config_path: Path, method: str, raw_target: str, works
     assert re.search(r"\bproxy_pass\s+http://visdom_server\s*;", top_level_body), (
         f"location {(mod, pattern)!r} does not proxy to visdom_server"
     )
-    return {"action": "proxy", "status": 200, "location": (mod, pattern), "env": env}
+    upstream_target = _apply_rewrite(top_level_body, uri, query)
+    ws_header_match = re.search(r"(?m)^\s*proxy_set_header\s+X-Visdom-Workspace\s+(\S+)\s*;", top_level_body)
+    if ws_header_match:
+        upstream_workspace = _sub_vars(ws_header_match.group(1), env, loc_match)
+    else:
+        upstream_workspace = workspace_header
+    return {
+        "action": "proxy",
+        "status": 200,
+        "location": (mod, pattern),
+        "env": env,
+        "upstream_target": upstream_target,
+        "upstream_workspace": upstream_workspace,
+    }
 
 
 @pytest.mark.parametrize("config_path", CONFIGS)
@@ -248,17 +279,20 @@ def test_shared_browser_assets_stay_reachable_without_workspace(config_path):
 @pytest.mark.parametrize("config_path", CONFIGS)
 def test_browser_workspace_routes_rewrite_and_shard_consistently(config_path):
     cases = [
-        ("GET", "/vis/w/alpha/", "alpha"),
-        ("POST", "/vis/w/alpha/env/main", "alpha"),
-        ("POST", "/vis/w/alpha/experiments/tags", "alpha"),
-        ("GET", "/vis/w/alpha/error/500", "alpha"),
-        ("GET", "/vis/w/alpha/socket", "alpha"),
-        ("POST", "/vis/w/alpha/socket_wrap", "alpha"),
+        ("GET", "/vis/w/alpha/", "alpha", "/vis/"),
+        ("GET", "/vis/w/alpha/env/main?view=one", "alpha", "/vis/env/main?view=one"),
+        ("POST", "/vis/w/alpha/env/main", "alpha", "/vis/env/main"),
+        ("POST", "/vis/w/alpha/experiments/tags", "alpha", "/vis/experiments/tags"),
+        ("GET", "/vis/w/alpha/error/500", "alpha", "/vis/error/500"),
+        ("GET", "/vis/w/alpha/socket", "alpha", "/vis/socket"),
+        ("POST", "/vis/w/alpha/socket_wrap", "alpha", "/vis/socket_wrap"),
     ]
-    for method, path, expected_shard in cases:
+    for method, path, expected_shard, expected_upstream in cases:
         result = _simulate_vis_request(config_path, method, path, workspace_header="")
         assert result["action"] == "proxy", f"{method} {path}"
         assert result["env"]["shard_key"] == expected_shard, f"{method} {path}"
+        assert result["upstream_workspace"] == expected_shard, f"{method} {path}"
+        assert result["upstream_target"] == expected_upstream, f"{method} {path}"
 
 
 @pytest.mark.parametrize("config_path", CONFIGS)
@@ -276,6 +310,8 @@ def test_client_requests_with_workspace_header_are_proxied_and_sharded(config_pa
         result = _simulate_vis_request(config_path, method, path, workspace_header="alpha")
         assert result["action"] == "proxy", f"{method} {path}"
         assert result["env"]["shard_key"] == "alpha", f"{method} {path}"
+        assert result["upstream_workspace"] == "alpha", f"{method} {path}"
+        assert result["upstream_target"] == path, f"{method} {path}"
 
 
 @pytest.mark.parametrize("config_path", CONFIGS)
