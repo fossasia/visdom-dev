@@ -47,13 +47,11 @@ def test_held_by_only_applies_to_admins_and_merges_valid_grants(db_session):
         permissions.SEE_AUDIT,
         permissions.TRASH_ACCOUNTS,
     ]
-    other_held = permissions.held_by(db_session, other_admin)
-    assert len(other_held) == 3
-    assert set(other_held) == {
+    assert permissions.held_by(db_session, other_admin) == [
         permissions.DELETE_ACCOUNTS,
         permissions.SEE_AUDIT,
         permissions.TRASH_ACCOUNTS,
-    }
+    ]
     assert permissions.held_by(db_session, superadmin) == []
     assert permissions.held_by(db_session, support) == []
 
@@ -112,7 +110,7 @@ def test_save_updates_grants_ignores_invalid_entries_and_keeps_unlisted_rows(db_
         group={permissions.SEE_AUDIT, "invented_permission"},
         single={
             (permissions.TRASH_ACCOUNTS, str(active_admin.id)),
-            (permissions.SEE_AUDIT, str(inactive_admin.id)),
+            (permissions.TRASH_ACCOUNTS, str(inactive_admin.id)),
             (permissions.SEE_AUDIT, str(support.id)),
             (permissions.SEE_AUDIT, str(uuid.uuid4())),
             (permissions.SEE_AUDIT, "not-a-uuid"),
