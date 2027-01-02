@@ -92,6 +92,14 @@ def test_every_staff_page_renders(staff_panel, path, what):
     assert response.text.strip(), f"{what} rendered nothing"
 
 
+@pytest.mark.parametrize("email", ["staff@example.com", "viewer@example.com"])
+def test_staff_sidebar_can_be_pinned_for_each_role(staff_panel, email):
+    page = staff_panel(email).get("/admin/").text
+    assert 'aria-label="Pin sidebar" aria-pressed="true"' in page
+    assert 'aria-controls="ap-sidebar"' in page and 'id="ap-sidebar"' in page
+    assert 'visdom.ui.sidebar-pinned' in page
+
+
 def test_the_detail_pages_render(staff_panel):
     client = staff_panel("staff@example.com")
     for path in (

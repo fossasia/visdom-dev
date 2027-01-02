@@ -177,7 +177,7 @@ def key_standing(key, now=None):
         deadline = _aware(key.revoke_after)
         if deadline is not None and deadline <= now:
             return "due for revocation"
-        return f"owner told, revoke after {deadline:%-d %b}" if deadline else "owner told"
+        return f"owner told, revoke after {deadline.day} {deadline:%b}" if deadline else "owner told"
     used = _aware(key.last_used_at)
     return "never used" if used is None else f"last used {used.date()}"
 
@@ -196,7 +196,7 @@ def notice_email(owner_email, keys, deadline):
         created = f"created {key.created_at:%Y-%m-%d}" if key.created_at else "creation date unknown"
         lines.append(f"  - {key.name} ({created})")
     listed = "\n".join(lines)
-    when = f"{deadline:%-d %B %Y}"
+    when = f"{deadline.day} {deadline:%B %Y}"
     return (
         f"Your unused Visdom API keys will be switched off on {when}",
         (

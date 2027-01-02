@@ -4,15 +4,11 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Outbound email, through whichever SMTP relay the settings name.
+"""Outbound email through the configured SMTP relay.
 
-The live deployment is meant to use Brevo. Until `SMTP_HOST` and `MAIL_FROM` are
-set nothing is sent: `configured()` is false and `send()` logs what would have
-gone out and returns False. Anything that must not act as though a message was
-delivered checks `configured()`, or the result of `send()`, first.
-
-Port 465 speaks TLS from the start; anything else upgrades with STARTTLS, which
-is what Brevo recommends on 587.
+Without both SMTP_HOST and MAIL_FROM, send() logs the subject and recipient
+and returns False. A successful send means the relay accepted the message.
+Port 465 uses TLS from the start. Other ports use STARTTLS.
 """
 
 import logging

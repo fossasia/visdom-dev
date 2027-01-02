@@ -32,6 +32,7 @@ The project is under active development.
 - Old environments removed once they pass the plan's retention window, with a warning first (off until `RETENTION_ENFORCE` is set)
 - People can delete their own account, with a 30 day waiting period that signing in cancels
 - A staff console at `/admin/` with dashboard sign-in and staff roles: look up accounts and workspaces, suspend a workspace, manage memberships and staff, and read the audit trail
+- The dashboard and staff console share a sidebar setting in your browser. Both start pinned open. Use the top-left button to show only icons, then hover or tab into the sidebar to see labels without moving the page. Press Escape to dismiss the preview.
 - Privacy and cookie policy pages
 - A "Visualizations" link from the console into the visdom server, and a link back, with both on one origin and sharing the sign-in session
 
@@ -83,14 +84,15 @@ To run the console, gateway and visdom together on one origin by hand, see [ngin
 ```bash
 git clone -b dev https://github.com/fossasia/visdom.git ../visdom
 cp .env.docker.example .env
-# edit .env: the Postgres password, JWT_SECRET, and the two VISDOM_INTERNAL_*_KEY values
+# In .env, set the Postgres password, JWT_SECRET and both VISDOM_INTERNAL_*_KEY values.
+# For a public deployment, also set FRONTEND_URL to the public HTTPS origin.
 deploy/internal-cert.sh new
 docker compose up -d --build
 ```
 
 Then open `http://localhost:8080`. Migrations run when the gateway starts.
 
-The proxy speaks plain HTTP. On a public server put something that terminates HTTPS in front of it (the test deployment uses Caddy) and set `COOKIE_SECURE=True`.
+The proxy speaks plain HTTP. On a public server put something that terminates HTTPS in front of it (the test deployment uses Caddy) and set `COOKIE_SECURE=True`. Set `FRONTEND_URL` to the address people use to open the console, for example `https://visdom.example.org`, without a trailing slash. The gateway uses it to build email links. Keep `http://localhost:8080` only for local testing.
 
 The proxy port is published on `127.0.0.1` only, so that HTTPS server has to run on the same host. Set `PUBLIC_HOST=0.0.0.0` in `.env` to publish it on every interface instead. Docker Engine older than 28 still lets other machines on the same local network reach a port published on localhost, so use Docker 28 or newer, or block `PUBLIC_PORT` in the host firewall.
 
@@ -104,11 +106,21 @@ More on running it:
 | [deploy/CLEANUP.md](deploy/CLEANUP.md) | the weekly Docker build cleanup |
 | [deploy/MONITORING.md](deploy/MONITORING.md) | health checks and what to do when one fails |
 
-Optional settings in `.env`: `SMTP_*` and `MAIL_FROM` for sending email (without them nothing is sent: invites are only logged, and the forgot-password form says email is unavailable), `SUPPORT_CONTACT` for the contact button, and the `RETENTION_*` settings described in `.env.docker.example`.
+Set `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM` and any required relay credentials in `.env` to enable password resets, invitation emails and notifications. Keep credentials out of Git. Without a relay, invitees can still accept invitations in the dashboard and the recovery page explains that reset emails are unavailable. Set `SUPPORT_CONTACT` to an email address or HTTPS URL to show a support link on the recovery and billing pages. Leave it empty to hide the link. See `.env.docker.example` for retention settings.
+
+The **Forgot password?** link on the shared sign-in page opens `/forgot-password`. The form shows the same confirmation for known and unknown addresses. For an active account, the gateway can issue up to three reset links in any rolling hour. Further requests show the same confirmation but send no email until the oldest of those three links is an hour old.
+
+Each link opens `/reset-password` on `FRONTEND_URL`, works once and expires after one hour. A successful reset ends existing sessions and invalidates outstanding links. The user then signs in with the new password.
 
 ### The staff console
 
 The staff console at `/admin/` uses the dashboard sign-in when `ADMIN_ENABLED=True` and `ADMIN_SECRET` is set. Staff go to the page they requested or, by default, to the console. **Switch to user mode** and **Switch to admin dashboard** let them move between the two. Each staff sign-in is recorded in the audit trail. The console renews its session while open and before a save. If renewal fails, the form stays open for another attempt. Signing out of either place ends the shared session. Staff use dashboard password recovery when email is configured. Changing or resetting an active staff member’s password requires at least 12 characters, including while the console is disabled.
+
+**Users** and **Account trash** can filter by plan, join date and last sign-in. Choose **No plan** for accounts without an assigned plan or **Never signed in** for accounts with no sign-in history. Choose a column heading to sort, then choose it again to reverse the order. Dates use UTC calendar days. Hover over a recent date for the exact time.
+
+In **Account trash**, click a row to select it or Shift-click to select a range. **Select all shown** applies to the current page. **Select deletable** replaces the selection with the accounts on that page that can be deleted. Review the accounts and affected workspaces before confirming. Permanent deletion requires a separate permission and only applies to accounts already in the trash.
+
+If the list of affected workspaces changes after you open the page, that account stays in the trash for you to review again. Other eligible accounts in the same selection can still be deleted. If your session cannot be confirmed, the dialog keeps your selection and shows how to retry.
 
 For a new installation, have the first superadmin register a dashboard account and send its **Account ID** from their profile through a trusted channel. Confirm their identity and email before granting access. In the gateway container, run:
 

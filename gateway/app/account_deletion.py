@@ -19,8 +19,11 @@ left holding a workspace nobody can run.
 """
 
 import datetime
+import hashlib
+import json
 import logging
 
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app import payments
@@ -32,6 +35,7 @@ from app.models import AdminAction, Membership, User, Workspace, WorkspaceInvite
 from app.retention import only_sweep
 
 GRACE_DAYS = 30
+_WORKSPACE_BATCH_SIZE = 500
 
 _DELETION_LOCK = 7234093
 
@@ -76,13 +80,35 @@ def standing(db: Session, user: User) -> dict:
         .all()
     )
     blockers, leaving_with = [], []
+    workspace_ids = [workspace.id for workspace, _mine in rows]
+    other_counts = {}
+    if workspace_ids:
+        for offset in range(0, len(workspace_ids), _WORKSPACE_BATCH_SIZE):
+            chunk = workspace_ids[offset : offset + _WORKSPACE_BATCH_SIZE]
+            summaries = (
+                db.query(
+                    Membership.workspace_id,
+                    func.count(Membership.user_id),
+                    func.max(case((Membership.role == "admin", 1), else_=0)),
+                )
+                .filter(
+                    Membership.workspace_id.in_(chunk),
+                    Membership.user_id != user.id,
+                    Membership.status == "active",
+                )
+                .group_by(Membership.workspace_id)
+                .all()
+            )
+            for workspace_id, count, has_admin in summaries:
+                other_counts[workspace_id] = (count, bool(has_admin))
+
     for workspace, mine in rows:
-        others = _others(db, workspace.id, user.id)
-        if not others:
+        other_count, has_admin = other_counts.get(workspace.id, (0, False))
+        if not other_count:
             leaving_with.append(workspace)
         elif workspace.created_by == user.id:
             blockers.append((workspace, _OWNER))
-        elif mine.role == "admin" and not any(m.role == "admin" for m in others):
+        elif mine.role == "admin" and not has_admin:
             blockers.append((workspace, _LAST_ADMIN))
     return {"blockers": blockers, "leaving_with": leaving_with}
 
@@ -205,6 +231,21 @@ class RemovalStarted(RuntimeError):
     """An instance may already have removed plots, so restoration is closed."""
 
 
+class ReviewChanged(RuntimeError):
+    """The account or the workspaces to be removed changed after staff reviewed them."""
+
+
+def removal_review(user: User, workspaces: list[Workspace]) -> str:
+    """Compare exactly the displayed impact, including replacements with the same slug."""
+    snapshot = [
+        str(user.id),
+        user.email,
+        _aware(user.trashed_at).isoformat(),
+        sorted((str(ws.id), ws.slug) for ws in workspaces),
+    ]
+    return hashlib.sha256(json.dumps(snapshot).encode()).hexdigest()
+
+
 def _commit_removal_state(db: Session, user: User) -> None:
     """Persist confirmed cancellations along with the account's removal status."""
     db.flush()
@@ -212,12 +253,16 @@ def _commit_removal_state(db: Session, user: User) -> None:
     db.commit()
 
 
-def _prepare_removal(db: Session, user: User) -> list[Workspace]:
+def _prepare_removal(db: Session, user: User, reviewed: str | None) -> list[Workspace]:
     """Check workspace ownership and stop billing while the account is locked."""
     _require_staff_access_stopped(db, user)
     state = standing(db, user)
     if state["blockers"]:
         raise StillNeeded(", ".join(ws.slug for ws, _ in state["blockers"]))
+    if reviewed is not None and (
+        user.trashed_at is None or reviewed != removal_review(user, state["leaving_with"])
+    ):
+        raise ReviewChanged(user.email)
     try:
         payments.end_now(db, user)
     except (payments.PaymentsDown, payments.PaymentsOff):
@@ -226,8 +271,19 @@ def _prepare_removal(db: Session, user: User) -> list[Workspace]:
     return state["leaving_with"]
 
 
-def remove(db: Session, user: User, reason: str, staff_id=None, staff_email=None) -> dict | None:
+def remove(
+    db: Session,
+    user: User,
+    reason: str,
+    staff_id=None,
+    staff_email=None,
+    *,
+    reviewed: str | None = None,
+) -> dict | None:
     """Remove an account and the workspaces only it uses, for good.
+
+    Staff reviews must still match after each lock acquisition. Account holder
+    requests follow the grace period without a staff review.
 
     Refused with ``StillNeeded`` while the account is responsible for a
     workspace other people use, with ``FilesKept`` when an instance did not
@@ -237,7 +293,7 @@ def remove(db: Session, user: User, reason: str, staff_id=None, staff_email=None
     contacted. A worker can then safely retry, even if the previous one died
     before recording an answer. Returns None if another worker finished first.
     """
-    workspaces = _prepare_removal(db, user)
+    workspaces = _prepare_removal(db, user, reviewed)
     if workspaces and user.plot_removal_started_at is None:
         user_id = user.id
         user.plot_removal_started_at = utcnow()
@@ -246,7 +302,7 @@ def remove(db: Session, user: User, reason: str, staff_id=None, staff_email=None
         user = lock_user(db, user_id)
         if user is None:
             return None
-        workspaces = _prepare_removal(db, user)
+        workspaces = _prepare_removal(db, user, reviewed)
 
     freed = 0
     try:
