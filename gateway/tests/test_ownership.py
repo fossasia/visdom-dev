@@ -158,3 +158,87 @@ def test_a_new_owner_gets_their_own_retention_warning(client, make_user, make_wo
     db_session.expire_all()
     row = db_session.query(Workspace).filter(Workspace.id == uuid.UUID(workspace["id"])).first()
     assert row.retention_warned_at is None
+
+
+def test_cannot_hand_over_to_an_inactive_member(client, make_user, make_workspace, add_member, db_session):
+    from app.models import User
+
+    owner = make_user()
+    member = make_user(tier="pro")
+    workspace = make_workspace(owner)
+    add_member(owner, workspace, member)
+
+    row = db_session.query(User).filter(User.email == member["email"]).first()
+    row.is_active = False
+    db_session.commit()
+
+    refused = _hand_over(client, workspace, owner, member)
+    assert refused.status_code == 409
+    assert member["email"] in refused.json()["detail"]
+
+    db_session.expire_all()
+    ws = db_session.query(Workspace).filter(Workspace.id == uuid.UUID(workspace["id"])).first()
+    assert ws.created_by == uuid.UUID(owner["id"])
+
+
+def test_cannot_hand_over_to_a_trashed_member(client, make_user, make_workspace, add_member, db_session):
+    from app.models import User, utcnow
+
+    owner = make_user()
+    member = make_user(tier="pro")
+    workspace = make_workspace(owner)
+    add_member(owner, workspace, member)
+
+    row = db_session.query(User).filter(User.email == member["email"]).first()
+    row.trashed_at = utcnow()
+    db_session.commit()
+
+    refused = _hand_over(client, workspace, owner, member)
+    assert refused.status_code == 409
+    assert member["email"] in refused.json()["detail"]
+
+    db_session.expire_all()
+    ws = db_session.query(Workspace).filter(Workspace.id == uuid.UUID(workspace["id"])).first()
+    assert ws.created_by == uuid.UUID(owner["id"])
+
+
+def test_cannot_hand_over_to_a_member_pending_deletion(client, make_user, make_workspace, add_member, db_session):
+    from app.models import User, utcnow
+
+    owner = make_user()
+    member = make_user(tier="pro")
+    workspace = make_workspace(owner)
+    add_member(owner, workspace, member)
+
+    row = db_session.query(User).filter(User.email == member["email"]).first()
+    row.deletion_requested_at = utcnow()
+    db_session.commit()
+
+    refused = _hand_over(client, workspace, owner, member)
+    assert refused.status_code == 409
+    assert member["email"] in refused.json()["detail"]
+
+    db_session.expire_all()
+    ws = db_session.query(Workspace).filter(Workspace.id == uuid.UUID(workspace["id"])).first()
+    assert ws.created_by == uuid.UUID(owner["id"])
+
+
+def test_cannot_hand_over_to_a_member_with_removal_started(client, make_user, make_workspace, add_member, db_session):
+    from app.models import User, utcnow
+
+    owner = make_user()
+    member = make_user(tier="pro")
+    workspace = make_workspace(owner)
+    add_member(owner, workspace, member)
+
+    row = db_session.query(User).filter(User.email == member["email"]).first()
+    row.plot_removal_started_at = utcnow()
+    db_session.commit()
+
+    refused = _hand_over(client, workspace, owner, member)
+    assert refused.status_code == 409
+    assert member["email"] in refused.json()["detail"]
+
+    db_session.expire_all()
+    ws = db_session.query(Workspace).filter(Workspace.id == uuid.UUID(workspace["id"])).first()
+    assert ws.created_by == uuid.UUID(owner["id"])
