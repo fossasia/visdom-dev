@@ -127,3 +127,14 @@ def test_an_invite_is_sent_without_making_the_request_wait(monkeypatch):
     assert to == "new@example.com"
     assert "Research" in subject
     assert "https://visdom.dev" in body
+
+
+def test_an_invite_flattens_newlines_in_the_workspace_name_subject(relay, monkeypatch):
+    monkeypatch.setattr(email, "send_later", email.send)
+    email.send_workspace_invite_email("new@example.com", "Research\r\nTeam", "https://visdom.dev")
+
+    (conversation,) = relay.instances
+    message = conversation.sent[0]
+    assert message["Subject"] == "You have been invited to Research Team on Visdom"
+    assert "\r" not in message["Subject"]
+    assert "\n" not in message["Subject"]
