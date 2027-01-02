@@ -349,3 +349,52 @@ def test_user_cannot_revoke_another_users_api_key(client, make_user):
         headers={"X-API-KEY": key_data["raw_key"]},
     )
     assert check.status_code == 200
+
+
+def test_workspace_key_rejects_mixed_accessible_and_unknown_workspace_ids(
+    client, make_user, make_workspace
+):
+    """Creating a workspace key with one valid and one unknown ID must return 403."""
+    user = make_user()
+    workspace = make_workspace(user)
+    unknown_id = str(uuid.uuid4())
+
+    response = client.post(
+        KEYS,
+        json={
+            "name": "mixed-scope",
+            "scope": "workspace",
+            "workspace_ids": [workspace["id"], unknown_id],
+        },
+        headers=user["headers"],
+    )
+
+    assert response.status_code == 403
+    assert (
+        response.json()["detail"]
+        == "You do not have active access to one or more of the specified workspaces."
+    )
+    assert client.get(KEYS, headers=user["headers"]).json() == []
+
+
+def test_workspace_key_deduplicates_repeated_workspace_ids(
+    client, make_user, make_workspace
+):
+    """Repeating the same workspace ID in workspace_ids succeeds and stores it once."""
+    user = make_user()
+    workspace = make_workspace(user)
+
+    response = client.post(
+        KEYS,
+        json={
+            "name": "duplicate-scope",
+            "scope": "workspace",
+            "workspace_ids": [workspace["id"], workspace["id"]],
+        },
+        headers=user["headers"],
+    )
+
+    assert response.status_code == 201, response.text
+    data = response.json()
+    assert data["scope"] == "workspace"
+    assert [ws["id"] for ws in data["workspaces"]] == [workspace["id"]]
