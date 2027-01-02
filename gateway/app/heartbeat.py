@@ -53,7 +53,7 @@ def standing(db: Session, name: str, every_seconds: int, now: datetime.datetime 
     if beat is None:
         waited = (now - STARTED).total_seconds()
         return (True, "waiting for the first run") if waited <= allowed else (False, "has never run")
-    age = int((now - beat).total_seconds())
+    age = (now - beat).total_seconds()
     if age <= allowed:
         return True, "ok"
-    return False, f"last ran {age // 60} minutes ago"
+    return False, f"last ran {int(age // 60)} minutes ago"
