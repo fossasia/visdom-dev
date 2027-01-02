@@ -62,7 +62,7 @@ describe('parseApiError', () => {
 
 describe('resolvePostAuthTarget', () => {
   it('returns a valid same-origin next path from search params', () => {
-    expect(resolvePostAuthTarget({ search: '?next=/vis/default', state: { from: '/keys' } })).toBe('/vis/default');
+    expect(resolvePostAuthTarget({ search: '?next=/vis/w/default', state: { from: '/keys' } })).toBe('/vis/w/default');
     expect(resolvePostAuthTarget({ search: '?next=%2Fworkspaces%3Ftab%3Dkeys' })).toBe('/workspaces?tab=keys');
   });
 
@@ -94,8 +94,8 @@ describe('redirectAfterAuth', () => {
     const navigate = vi.fn();
 
     try {
-      redirectAfterAuth('/vis/main/env', navigate);
-      expect(assign).toHaveBeenCalledWith('/vis/main/env');
+      redirectAfterAuth('/vis/w/main/env', navigate);
+      expect(assign).toHaveBeenCalledWith('/vis/w/main/env');
       expect(navigate).not.toHaveBeenCalled();
     } finally {
       Object.defineProperty(window, 'location', {

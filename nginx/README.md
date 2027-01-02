@@ -13,14 +13,25 @@ spreads workspaces across several visdom instances.
 | `/api/v1/*`     | console gateway  | 8085  |
 | `/admin/*`      | staff console, in the gateway | 8085 |
 | `/vis/w/<slug>/*` | visdom server, for that workspace | 8097 |
-| `/vis/*`        | visdom server    | 8097  |
+| `/vis/*`        | visdom server (shared assets, or API clients with `X-Visdom-Workspace`) | 8097  |
 
 Unified origin: **http://localhost:8080**
 
-`/vis/*` is gated by an nginx `auth_request` subrequest to
-`GET /api/v1/auth/verify`, which checks the `session_token` cookie the gateway
-sets at login and refresh, or an API key. Unauthenticated browser requests are
-redirected to `/login`; API clients get a 401.
+Non-asset `/vis/*` requests without workspace information (neither a
+`/vis/w/<slug>/...` path prefix nor a nonblank `X-Visdom-Workspace` header)
+are rejected with `400` before calling `/_auth_verify`, even when signed out.
+Shared browser assets (`GET`/`HEAD` under `/vis/static/` and
+`/vis/user/style.css`) do not require a workspace.
+
+Once a workspace is provided, `/vis/*` is gated by an nginx `auth_request`
+subrequest to `GET /api/v1/auth/verify`, which checks the `session_token` cookie
+the gateway sets at login and refresh, or an API key. Unauthenticated browser
+requests (for example, `GET /vis/w/alpha/`) are redirected to `/login`; API
+clients get a 401.
+
+Old bookmarks without a workspace prefix (such as `/vis/default` or
+`/vis/env/main`) now return `400`. Open them under a workspace instead, for
+example `/vis/w/<slug>/env/main`.
 
 The visdom server needs `VISDOM_GATEWAY_URL=http://localhost:8085` in its
 environment so it can ask the gateway which workspace a request belongs to.
