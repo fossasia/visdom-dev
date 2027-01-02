@@ -43,10 +43,23 @@ map $uri $is_visdom_socket {
 }
 
 # Only shared browser assets under /vis/ may be fetched without X-Visdom-Workspace.
-map "$request_method:$uri" $is_visdom_asset {
-    default                              0;
-    "~^(?:GET|HEAD):/vis/user/style\.css$" 1;
-    "~^(?:GET|HEAD):/vis/static/"        1;
+# Match both normalized $uri and raw $request_uri because location /vis/ forwards the raw path.
+map "$request_method:$uri" $is_visdom_asset_uri {
+    default                                0;
+    "~^(?:GET|HEAD):/vis/user/style\.css$" "css";
+    "~^(?:GET|HEAD):/vis/static/"          "static";
+}
+
+map "$request_method:$request_uri" $is_visdom_asset_raw {
+    default                                                                 0;
+    "~^(?:GET|HEAD):/vis/user/style\.css(?:\?|$)"                           "css";
+    "~^(?:GET|HEAD):/vis/static/(?!(?:[^?]*?/)?(?:%2[eE]|\.)(?:%2[eE]|\.)?(?:/|\?|$))" "static";
+}
+
+map "$is_visdom_asset_uri:$is_visdom_asset_raw" $is_visdom_asset {
+    default         0;
+    "css:css"       1;
+    "static:static" 1;
 }
 
 map "$is_visdom_asset:$http_x_visdom_workspace" $visdom_missing_workspace {

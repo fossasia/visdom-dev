@@ -134,16 +134,16 @@ def _strip_nested_blocks(body: str) -> str:
     return "".join(out)
 
 
-def _apply_rewrite(top_level_body: str, uri: str, query: str) -> str:
-    """Apply the first matching nginx `rewrite <pat> <repl> break;` preserving query args."""
+def _apply_rewrite(top_level_body: str, uri: str, query: str, raw_target: str) -> str:
+    """Apply the first matching nginx `rewrite <pat> <repl> break;`, else forward raw_target."""
     match = re.search(r"(?m)^\s*rewrite\s+(\S+)\s+(\S+)\s+break\s*;", top_level_body)
     if not match:
-        return f"{uri}?{query}" if query else uri
+        return raw_target
     pattern, replacement = match.group(1), match.group(2)
     py_repl = re.sub(r"\$(\d+)", r"\\\1", replacement)
     rewritten, count = re.subn(pattern, py_repl, uri, count=1)
     if not count:
-        return f"{uri}?{query}" if query else uri
+        return raw_target
     if replacement.endswith("?"):
         return rewritten[:-1]
     return f"{rewritten}?{query}" if query else rewritten
@@ -162,7 +162,15 @@ def _simulate_vis_request(config_path: Path, method: str, raw_target: str, works
         "request_method": method,
         "http_x_visdom_workspace": workspace_header,
     }
-    for name in ("shard_key_path", "shard_key", "is_visdom_socket", "is_visdom_asset", "visdom_missing_workspace"):
+    for name in (
+        "shard_key_path",
+        "shard_key",
+        "is_visdom_socket",
+        "is_visdom_asset_uri",
+        "is_visdom_asset_raw",
+        "is_visdom_asset",
+        "visdom_missing_workspace",
+    ):
         assert name in maps, f"{name} map missing from {config_path}"
         expr, entries = maps[name]
         env[name] = _eval_map(expr, entries, env)
@@ -190,7 +198,7 @@ def _simulate_vis_request(config_path: Path, method: str, raw_target: str, works
     assert re.search(r"\bproxy_pass\s+http://visdom_server\s*;", top_level_body), (
         f"location {(mod, pattern)!r} does not proxy to visdom_server"
     )
-    upstream_target = _apply_rewrite(top_level_body, uri, query)
+    upstream_target = _apply_rewrite(top_level_body, uri, query, raw_target)
     ws_header_match = re.search(r"(?m)^\s*proxy_set_header\s+X-Visdom-Workspace\s+(\S+)\s*;", top_level_body)
     if ws_header_match:
         upstream_workspace = _sub_vars(ws_header_match.group(1), env, loc_match)
@@ -243,6 +251,11 @@ def test_unscoped_visdom_requests_without_workspace_are_rejected(config_path):
         ("GET", "/vis/static/../env/main", ""),
         ("GET", "/vis/static/%2e%2e/events", ""),
         ("POST", "/vis/static/%2e%2e/events", ""),
+        ("GET", "/vis/env/%2e%2e/static/x", ""),
+        ("GET", "/vis/static/../user/style.css", ""),
+        ("GET", "/vis/static/%2e%2e/user/style.css", ""),
+        ("GET", "/vis/static/./js/main.js", ""),
+        ("GET", "/vis/static/js/%2E%2E/main.js", ""),
         ("GET", "/vis/user/STYLE.CSS", ""),
         ("GET", "/vis/STATIC/js/main.js", ""),
         ("POST", "/vis/static/js/main.js", ""),
@@ -262,18 +275,20 @@ def test_unscoped_visdom_requests_without_workspace_are_rejected(config_path):
 def test_shared_browser_assets_stay_reachable_without_workspace(config_path):
     cases = [
         ("GET", "/vis/static/js/main.js?v=12345"),
+        ("GET", "/vis/static/js/a..b.js"),
         ("GET", "/vis/static/css/style.css?v=12345"),
         ("GET", "/vis/static/favicon.png"),
         ("GET", "/vis/static/js/mathjax/3.2.2/es5/tex-mml-svg.js"),
         ("HEAD", "/vis/static/js/main.js"),
         ("GET", "/vis/user/style.css"),
+        ("GET", "/vis/user/style.css?v=1"),
         ("HEAD", "/vis/user/style.css"),
-        ("GET", "/vis/static/../user/style.css"),
     ]
     for method, path in cases:
         result = _simulate_vis_request(config_path, method, path, workspace_header="")
         assert result["action"] == "proxy", f"{method} {path}"
         assert result["env"]["is_visdom_asset"] == "1", f"{method} {path}"
+        assert result["upstream_target"] == path, f"{method} {path}"
 
 
 @pytest.mark.parametrize("config_path", CONFIGS)
