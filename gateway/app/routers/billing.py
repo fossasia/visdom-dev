@@ -24,7 +24,7 @@ from app.schemas import (
     SubscriptionResponse,
     SubscriptionUpdate,
 )
-from app.usage import MEGABYTE, allowances, storage_used, usage
+from app.usage import MEGABYTE, allowances, hold_account, storage_used, usage
 
 router = APIRouter(prefix="/billing", tags=["billing"])
 
@@ -110,22 +110,36 @@ def update_subscription(
     customer portal, so that what an account is held to always matches what it
     pays for. Staff can still put an account on any plan from the admin console.
     """
-    if not selectable(db, payload.tier):
+    # Match the bulk plan move lock order (User, then Plan) so concurrent billing
+    # writes and plan edits cannot deadlock or leave tier out of sync with payment.
+    hold_account(db, current_user)
+    if not current_user.is_active or current_user.trashed_at is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Inactive user",
+        )
+    plan_row = (
+        db.query(Plan)
+        .filter(Plan.id == payload.tier)
+        .with_for_update(read=True)
+        .populate_existing()
+        .first()
+    )
+    if plan_row is None or not plan_row.is_public or plan_row.archived_at is not None:
         raise HTTPException(
             status_code=422,
             detail="That plan is not available.",
         )
-    plan = get_plan(db, payload.tier)
-    if plan["price"] is None:
+    if plan_row.price is None:
         raise HTTPException(
             status_code=422,
             detail="That plan is arranged with the Visdom team. Get in touch to set it up.",
         )
-    if plan["price"] > 0:
+    if plan_row.price > 0:
         raise HTTPException(
             status_code=402,
             detail="Paid plans are bought through checkout."
-            if payments.buyable(plan)
+            if payments.buyable({"price": plan_row.price, "stripe_price_id": plan_row.stripe_price_id})
             else "That plan cannot be bought online yet.",
         )
     if payments.current(db, current_user) is not None:
@@ -133,7 +147,7 @@ def update_subscription(
             status_code=409,
             detail="You have a paid plan. Cancel it from Manage billing to move to a free plan.",
         )
-    current_user.tier = payload.tier
+    current_user.tier = plan_row.id
     db.commit()
     db.refresh(current_user)
     return _build_subscription(db, current_user)
