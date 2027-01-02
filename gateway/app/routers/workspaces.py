@@ -783,7 +783,11 @@ def join_via_shared_link(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Requests to join the workspace behind a shared link. Admins must approve."""
+    """Requests to join the workspace behind a shared link. Admins must approve.
+
+    An invite past ``INVITE_EXPIRY_DAYS`` can no longer be accepted, so it is
+    cleared here and the caller asks to join like anyone else.
+    """
     link = db.query(SharedLink).filter(SharedLink.id == link_id).first()
     if not link:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shared link not found or has been revoked.")
@@ -817,6 +821,7 @@ def join_via_shared_link(
             status_code=status.HTTP_404_NOT_FOUND, detail="The workspace behind this link no longer exists."
         )
 
+    _drop_expired_invite(db, workspace.id, current_user.email, current_user)
     existing = _get_membership(db, workspace.id, current_user.id)
     if existing:
         return SharedLinkJoinResponse(workspace=workspace, role=existing.role, status=existing.status)

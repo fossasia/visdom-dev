@@ -118,6 +118,28 @@ describe('JoinWorkspace', () => {
         });
     });
 
+    it('tells the user to accept their own invite when one is already pending', async () => {
+        mockConfirm.mockResolvedValue(true);
+        mockPost.mockResolvedValue({
+            data: {
+                workspace: { name: 'Alpha Lab' },
+                role: 'member',
+                status: 'pending_acceptance',
+            },
+        });
+
+        render(<JoinWorkspace />);
+
+        await waitFor(() => {
+            expect(mockToast.info).toHaveBeenCalledWith(
+                'You already have an invite to "Alpha Lab". Accept it from your dashboard to join.',
+                { duration: 6000 },
+            );
+            expect(mockNavigate).toHaveBeenCalledWith('/', { replace: true });
+        });
+        expect(mockToast.success).not.toHaveBeenCalled();
+    });
+
     it('prompts for password on 401 and joins when password is provided', async () => {
         mockConfirm.mockResolvedValueOnce(true); // initial join prompt
         mockPost.mockRejectedValueOnce({

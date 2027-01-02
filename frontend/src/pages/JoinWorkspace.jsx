@@ -24,6 +24,10 @@ const JoinWorkspace = () => {
         const { workspace, role, status } = response.data;
         if (status === 'active') {
           toast.info(`You're already a member of "${workspace.name}".`);
+        } else if (status === 'pending_acceptance') {
+          toast.info(`You already have an invite to "${workspace.name}". Accept it from your dashboard to join.`, {
+            duration: 6000,
+          });
         } else {
           toast.success(
             `Request to join "${workspace.name}" as ${role} sent — an admin needs to approve it before it appears in your workspaces.`,
