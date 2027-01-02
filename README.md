@@ -21,7 +21,7 @@ The project is under active development.
 ## Features
 
 - Email/password accounts with short-lived JWT access tokens and rotating HTTP-only refresh cookies
-- Password reset by emailed single-use link, password change, and a profile with plan, join date and last sign-in
+- Password reset by emailed single-use link, password change, and a profile with plan, join date and last sign-in. Passwords can be at most 72 bytes (bcrypt's limit), so accented and non-Latin characters count for more than one
 - Workspaces with admin/member/viewer roles
 - Two ways to add collaborators: direct email invites (the invitee must accept) and shareable join links (an admin must approve), both requiring explicit consent on both sides
 - Invites work even for people who don't have an account yet: they're picked up automatically at registration

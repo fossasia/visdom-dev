@@ -15,8 +15,29 @@ from typing import Any, Dict, Optional
 
 import jwt
 from bcrypt import checkpw, gensalt, hashpw
+from pydantic_core import PydanticCustomError
 
 from app.config import settings
+
+MAX_PASSWORD_BYTES = 72
+PASSWORD_TOO_LONG_MESSAGE = (
+    f"Password must be at most {MAX_PASSWORD_BYTES} bytes; accented and non-Latin characters use more than one."
+)
+
+
+def password_fits(password: str) -> bool:
+    """True when bcrypt can hash the password, which counts UTF-8 bytes rather than characters."""
+    try:
+        return len(password.encode('utf-8')) <= MAX_PASSWORD_BYTES
+    except UnicodeEncodeError:
+        return False
+
+
+def ensure_password_fits(password: str) -> str:
+    """Pydantic validator body: returns the password or raises the message shown to the user."""
+    if not password_fits(password):
+        raise PydanticCustomError("password_too_long", PASSWORD_TOO_LONG_MESSAGE)
+    return password
 
 
 # 1. Password Hashing via Bcrypt
@@ -33,7 +54,9 @@ def unusable_password_hash() -> str:
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verifies a plain-text password against a Bcrypt hash."""
+    """Verifies a plain-text password against a Bcrypt hash. A password bcrypt cannot hash never matches."""
+    if not password_fits(plain_password):
+        return False
     return checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
 
 

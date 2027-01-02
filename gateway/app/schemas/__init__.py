@@ -11,15 +11,17 @@ and API key provisioning. Standardizes the fields for API validation using UUID 
 
 import datetime
 import uuid
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, model_validator
 
+from app.security import ensure_password_fits
 from app.username import USERNAME_PATTERN as _USERNAME_RE
 
 # --- USER SCHEMAS ---
 USERNAME_PATTERN = _USERNAME_RE.pattern
 MIN_PASSWORD_LENGTH = 6
+NewPassword = Annotated[str, AfterValidator(ensure_password_fits)]
 
 
 class UserBase(BaseModel):
@@ -27,7 +29,7 @@ class UserBase(BaseModel):
 
 
 class UserCreate(UserBase):
-    password: str = Field(..., min_length=MIN_PASSWORD_LENGTH, max_length=100)
+    password: NewPassword = Field(..., min_length=MIN_PASSWORD_LENGTH, max_length=100)
     username: Optional[str] = Field(default=None, pattern=USERNAME_PATTERN)
 
 
@@ -70,12 +72,12 @@ class PasswordResetRequested(BaseModel):
 
 class PasswordChange(BaseModel):
     current_password: str = Field(..., min_length=1, max_length=100)
-    new_password: str = Field(..., min_length=MIN_PASSWORD_LENGTH, max_length=100)
+    new_password: NewPassword = Field(..., min_length=MIN_PASSWORD_LENGTH, max_length=100)
 
 
 class PasswordResetConfirm(BaseModel):
     token: str = Field(..., min_length=1, max_length=200)
-    password: str = Field(..., min_length=MIN_PASSWORD_LENGTH, max_length=100)
+    password: NewPassword = Field(..., min_length=MIN_PASSWORD_LENGTH, max_length=100)
 
 
 class AccountDeletionRequest(BaseModel):

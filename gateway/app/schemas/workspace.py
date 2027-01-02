@@ -11,11 +11,14 @@ Standardizes the fields for API validation using UUID and Email.
 
 import datetime
 import uuid
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
+
+from app.security import ensure_password_fits
 
 RoleLiteral = Literal["admin", "member", "viewer"]
+SharedLinkPassword = Annotated[str, AfterValidator(ensure_password_fits)]
 
 
 # --- WORKSPACE SCHEMAS ---
@@ -90,7 +93,7 @@ class RetentionNotice(BaseModel):
 class SharedLinkCreate(BaseModel):
     role: RoleLiteral = "member"
     expires_at: Optional[datetime.datetime] = None
-    password: Optional[str] = Field(default=None, min_length=4, max_length=100)
+    password: Optional[SharedLinkPassword] = Field(default=None, min_length=4, max_length=100)
     invite_email: Optional[EmailStr] = None
 
 
