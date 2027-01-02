@@ -1,4 +1,7 @@
 # Copyright 2017-present, The Visdom Authors
+import sys
+
+import pytest
 import wtforms
 from markupsafe import Markup
 
@@ -24,6 +27,18 @@ def _all_limit_inputs(**overrides):
     for key, value in overrides.items():
         data[f"limits-{key}"] = value
     return data
+
+
+def _expected_values(**overrides):
+    expected = {key: 10 for key in billing.LIMIT_KEYS}
+    expected.update(overrides)
+    return expected
+
+
+def _expected_typed(**overrides):
+    expected = {key: "10" for key in billing.LIMIT_KEYS}
+    expected.update(overrides)
+    return expected
 
 
 def test_widget_renders_zero_blank_and_non_dict_data_with_html_escaping():
@@ -81,50 +96,76 @@ def test_limits_field_parses_trimmed_whole_numbers_zero_and_blank_as_unlimited()
     form = _PlanForm(formdata=formdata)
 
     assert form.limits.process_errors == []
-    assert form.limits.data == {
-        "workspaces": 0,
-        "members": None,
-        "api_keys": 12,
-        "storage_mb": None,
-        "workspace_storage_mb": 100,
-    }
-    assert form.limits.typed == {
-        "workspaces": "0",
-        "members": "",
-        "api_keys": "12",
-        "storage_mb": "",
-        "workspace_storage_mb": "100",
-    }
+    assert form.limits.data == _expected_values(
+        workspaces=0,
+        members=None,
+        api_keys=12,
+        storage_mb=None,
+        workspace_storage_mb=100,
+    )
+    assert form.limits.typed == _expected_typed(
+        workspaces="0",
+        members="",
+        api_keys="12",
+        storage_mb="",
+        workspace_storage_mb="100",
+    )
     assert form.limits.raw_data == [form.limits.typed]
 
 
-def test_limits_field_rejects_non_ascii_digits_negatives_and_huge_ints():
+def test_limits_field_rejects_non_ascii_digits_and_negatives():
     saved = {key: 7 for key in billing.LIMIT_KEYS}
-    too_long = "9" * 4301
     formdata = _FormData(
         _all_limit_inputs(
             workspaces="\u0663",  # Arabic-Indic digit 3: isdigit() is True, isascii() is False
-            members="\u00b2",     # Superscript 2
+            members="\u00b2",
             api_keys="-1",
             storage_mb="1.5",
-            workspace_storage_mb=too_long,
         )
     )
     form = _PlanForm(formdata=formdata, data={"limits": dict(saved)})
 
-    assert len(form.limits.process_errors) == 5
+    assert len(form.limits.process_errors) == 4
     assert all(
         "must be a whole number of zero or more, or empty for unlimited." in error
         for error in form.limits.process_errors
     )
     assert form.limits.data == saved
-    assert form.limits.typed == {
-        "workspaces": "\u0663",
-        "members": "\u00b2",
-        "api_keys": "-1",
-        "storage_mb": "1.5",
-        "workspace_storage_mb": too_long,
-    }
+    assert form.limits.typed == _expected_typed(
+        workspaces="\u0663",
+        members="\u00b2",
+        api_keys="-1",
+        storage_mb="1.5",
+    )
+
+
+def test_limits_field_rejects_oversized_int():
+    if not hasattr(sys, "get_int_max_str_digits"):
+        pytest.skip("int_max_str_digits is unavailable on this Python version")
+    digit_limit = sys.get_int_max_str_digits()
+    if digit_limit == 0:
+        pytest.skip("int_max_str_digits is disabled")
+
+    saved = {key: 7 for key in billing.LIMIT_KEYS}
+    too_long = "9" * (digit_limit + 1)
+    formdata = _FormData(_all_limit_inputs(workspace_storage_mb=too_long))
+    form = _PlanForm(formdata=formdata, data={"limits": dict(saved)})
+
+    assert len(form.limits.process_errors) == 1
+    assert "must be a whole number of zero or more, or empty for unlimited." in form.limits.process_errors[0]
+    assert form.limits.data == saved
+    assert form.limits.typed == _expected_typed(workspace_storage_mb=too_long)
+
+
+def test_limits_field_mixed_valid_and_invalid_keeps_entire_saved_data():
+    saved = {key: 7 for key in billing.LIMIT_KEYS}
+    formdata = _FormData(_all_limit_inputs(workspaces=" 42 ", members="-1"))
+    form = _PlanForm(formdata=formdata, data={"limits": dict(saved)})
+
+    assert len(form.limits.process_errors) == 1
+    assert "must be a whole number of zero or more, or empty for unlimited." in form.limits.process_errors[0]
+    assert form.limits.data == saved
+    assert form.limits.typed == _expected_typed(workspaces="42", members="-1")
 
 
 def test_feature_lines_value_and_process_formdata():
